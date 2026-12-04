@@ -830,6 +830,19 @@ describe('confirm and apply', () => {
     expect((await product(s, '6291069207217')).costPrice?.toNumber()).toBe(0);
     expect((await product(s, '6291069207224')).costPrice?.toNumber()).toBe(2.125);
     expect((await events(s, 'upload.applied'))[0]!.details).toMatchObject({ created: 3, skipped: 0 });
+
+    // The next file changes one cost: the Cost changes tile opens that row, with the old and new cost.
+    const next = await reviewed(s, m, await xlsx([
+      header,
+      ['6291069207200', 'Real row with negative cost', 5.25, -42.8, 4],
+      ['6291069207217', 'Zero cost', 3, 0, 1],
+      ['6291069207224', 'Normal cost', 3, 3.5, 1],
+    ]), { ...erpFields, cost: 'Cost' });
+    expect((await status(s, m, next)).summary).toMatchObject({ costChanges: 1 });
+    const cost = (await h.request('GET', `/api/uploads/${next}/review?tab=cost`, s, m)).json().data;
+    expect(cost.total).toBe(1);
+    expect(cost.rows[0]).toMatchObject({ rowNumber: 4, parsed: { change: { cost: { old: 2.125, new: 3.5 } } } });
+    expect((await h.request('GET', `/api/uploads/${next}/review?tab=negative`, s, m)).json().data.total).toBe(0);
   });
 
   it('the real file\'s negative stock: the row stays valid with stock 0, counted as negativeStockClamped; text stock is still an error', async () => {
@@ -845,6 +858,10 @@ describe('confirm and apply', () => {
     ]), erpFields);
     const reviewedUpload = await status(s, m, id);
     expect(reviewedUpload.summary).toMatchObject({ rowsRead: 6, rowsWithErrors: 1, newProducts: 5, negativeStockClamped: 2, costIgnored: 0 });
+    // The Negative inventory tile opens these rows.
+    const negative = (await h.request('GET', `/api/uploads/${id}/review?tab=negative`, s, m)).json().data;
+    expect(negative.total).toBe(2);
+    expect(negative.rows.map((r: { rowNumber: number }) => r.rowNumber)).toEqual([2, 3]);
     const errors = (await h.request('GET', `/api/uploads/${id}/errors`, s, m)).json().data;
     expect(errors.errors).toEqual([{ row: 5, column: 'Qty', value: 'n/a', reason: 'Stock must be a number' }]);
     expect((await apply(s, m, id)).statusCode).toBe(200);

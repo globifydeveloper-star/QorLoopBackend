@@ -37,6 +37,8 @@ export interface ReviewRow {
   price?: { old: number | null; new: number };
   stock?: { old: number | null; new: number };
   availability?: { old: boolean | null; new: boolean };
+  /** ERP: the cost will change (counted in costChanges); null is no cost */
+  cost?: { old: number | null; new: number | null };
   /** ERP: the stock change will meet an owner-edited catalogue stock and raise a conflict */
   stockConflict?: boolean;
   /** The row matches a blocked product: shown as no change (changeType none), never counted as a change */
@@ -155,9 +157,10 @@ export function buildErpReview(
     if (p.nameEn !== r.nameEn) nameChanges++;
     // as planErpApply: an ignored (negative / not a number) cost leaves the cost alone; a mapped empty cell clears it
     const costSkipped = r.costIgnored === true || (r.cost !== undefined && !(r.cost >= 0));
+    let cost: ReviewRow['cost'];
     if (costMapped && !costSkipped && p.costPrice !== undefined) {
       const next = r.cost ?? null, old = p.costPrice;
-      if (old === null ? next !== null : next === null || toFils(old) !== toFils(next)) costChanges++;
+      if (old === null ? next !== null : next === null || toFils(old) !== toFils(next)) { costChanges++; cost = { old, new: next }; }
     }
     const stockConflict = stockChanged && !!p.stockEdit && stockAfterErpChange(p.stockEdit, r.stock) === 'conflict';
     if (stockConflict) stockConflicts++;
@@ -168,6 +171,7 @@ export function buildErpReview(
       parsed: r,
       price: priceChanged ? { old: p.erpPrice, new: r.price } : undefined,
       stock: stockChanged ? { old: p.erpStock, new: r.stock } : undefined,
+      ...(cost ? { cost } : {}),
       ...(stockConflict ? { stockConflict: true } : {}),
     });
   }

@@ -133,7 +133,7 @@ export async function processUpload(deps: ProcessDeps, job: ProcessUploadJob): P
     await database.run(tenantId, async d => {
       await d.uploads.replaceReview(uploadId, review.rows.map(r => ({
         rowNumber: r.rowNumber, matchProductId: r.productId, changeType: r.changeType,
-        parsed: { data: r.parsed, change: { price: r.price, stock: r.stock, availability: r.availability, ...(r.stockConflict ? { stockConflict: true } : {}) } } as never,
+        parsed: { data: r.parsed, change: { price: r.price, stock: r.stock, availability: r.availability, ...(r.cost ? { cost: r.cost } : {}), ...(r.stockConflict ? { stockConflict: true } : {}) } } as never,
       })), storedErrors);
       const ok = await d.uploads.transition(uploadId, ['processing'], {
         status: 'needs_review', step: 'review', progress: 100, headers: sheet.headers, sheetName: sheet.sheetName,

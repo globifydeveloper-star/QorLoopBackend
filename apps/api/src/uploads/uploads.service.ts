@@ -21,12 +21,14 @@ const CONTENT_TYPES: Record<string, string> = {
   '.csv': 'text/csv',
 };
 
-const TABS: Record<string, string[] | undefined> = {
-  price: ['price', 'price_stock', 'price_availability'],
-  stock: ['stock', 'price_stock'],
-  availability: ['availability', 'price_availability'],
-  new: ['new'],
-  unmatched: ['unmatched'],
+const TABS: Record<string, { changeTypes?: string[]; flag?: 'negativeStock' | 'cost' } | undefined> = {
+  price: { changeTypes: ['price', 'price_stock', 'price_availability'] },
+  stock: { changeTypes: ['stock', 'price_stock'] },
+  availability: { changeTypes: ['availability', 'price_availability'] },
+  new: { changeTypes: ['new'] },
+  unmatched: { changeTypes: ['unmatched'] },
+  negative: { flag: 'negativeStock' },
+  cost: { flag: 'cost' },
   all: undefined,
 };
 

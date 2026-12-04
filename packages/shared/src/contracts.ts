@@ -57,7 +57,8 @@ export const updateTemplate = z.object({
     .refine(f => Object.keys(f).length > 0, 'Change at least one field'),
 }).strict();
 export const reviewQuery = z.object({
-  tab: z.enum(['price', 'stock', 'availability', 'new', 'unmatched', 'all']).default('all'),
+  // negative: ERP rows whose negative stock was stored as 0; cost: ERP rows whose cost changes (uploads processed since cost was stored per row)
+  tab: z.enum(['price', 'stock', 'availability', 'new', 'unmatched', 'negative', 'cost', 'all']).default('all'),
   page: z.coerce.number().int().min(1).default(1),
   pageSize: z.coerce.number().int().min(1).max(200).default(50),
 }).strict();
