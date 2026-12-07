@@ -21,13 +21,10 @@ export const acceptInvitation = z.object({ token, name: z.string().trim().min(1)
 export const login = z.object({ email, password: z.string().min(1).max(128), sharedDevice: z.boolean().optional() }).strict();
 export const forgotPassword = z.object({ email }).strict();
 export const resetPassword = z.object({ token, password }).strict();
-export const mfaSetup = z.object({ password: z.string().min(1).max(128) }).strict();
-export const mfaVerify = z.object({ code: z.string().regex(/^\d{6}$/) }).strict();
-export const mfaRecovery = z.object({ code: token }).strict();
-/** The emailed code or the authenticator app's code (six digits). */
+/** The emailed one-time code (six digits). */
 export const otpCode = z.object({ code: z.string().regex(/^\d{6}$/) }).strict();
-/** Step-up: a six-digit code, or (authenticator users) one recovery code. */
-export const stepUpVerify = z.union([z.object({ code: z.string().regex(/^\d{6}$/) }).strict(), z.object({ recoveryCode: token }).strict()]);
+/** Step-up: the six-digit code emailed for this confirmation. */
+export const stepUpVerify = otpCode;
 export const changePassword = z.object({ currentPassword: z.string().min(1).max(128), newPassword: password }).strict()
   .refine(v => v.currentPassword !== v.newPassword, { message: 'Choose a new password', path: ['newPassword'] });
 export const changeEmail = z.object({ newEmail: email }).strict();
@@ -191,7 +188,7 @@ export const updateTenantSettings = z.object({
   profile: z.object({ name: z.string().trim().min(1).max(100) }).strict().optional(),
   thresholds: settingsThresholds.optional(),
   pricing: updatePricingSettings.optional(),
-  security: z.object({ mfaRequiredForAll: z.boolean().optional(), analystCanExport: z.boolean().optional() })
+  security: z.object({ analystCanExport: z.boolean().optional() })
     .strict().refine(v => Object.keys(v).length > 0, 'Nothing to change').optional(),
 }).strict().refine(v => Object.keys(v).some(k => k !== 'expectedRevision'), 'Nothing to change');
 /** PUT /api/settings/marketplaces: the marketplaces the store uses (at least one); every other one is switched off. */

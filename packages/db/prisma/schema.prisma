@@ -30,7 +30,6 @@ model Tenant {
   loginChallenges    LoginChallenge[]
   invitations        Invitation[]
   resetTokens        PasswordReset[]
-  recoveryCodes      RecoveryCode[]
   stores             Store[]
   settings           TenantSettings?
   auditEvents        AuditEvent[]
@@ -69,10 +68,6 @@ model User {
   name                String
   passwordHash        String          @map("password_hash")
   emailVerifiedAt     DateTime        @map("email_verified_at") @db.Timestamptz
-  mfaSecret           String?         @map("mfa_secret")
-  pendingMfaSecret    String?         @map("pending_mfa_secret")
-  pendingMfaExpiresAt DateTime?       @map("pending_mfa_expires_at") @db.Timestamptz
-  lastTotpStep        Int?            @map("last_totp_step")
   createdAt           DateTime        @default(now()) @map("created_at") @db.Timestamptz
   updatedAt           DateTime        @updatedAt @map("updated_at") @db.Timestamptz
   memberships         Membership[]
@@ -80,7 +75,6 @@ model User {
   trustedDevices      TrustedDevice[]
   loginChallenges     LoginChallenge[]
   resetTokens         PasswordReset[]
-  recoveryCodes       RecoveryCode[]
   uploads             Upload[]
   generatedFiles      GeneratedFile[]
   notifications       Notification[]
@@ -183,7 +177,7 @@ model LoginChallenge {
   user          User      @relation(fields: [tenantId, userId], references: [tenantId, id])
   /// login | step_up | email_change
   purpose       String
-  /// email | totp | link
+  /// email | link
   method        String
   challengeHash String    @unique @map("challenge_hash")
   sessionId     String?   @map("session_id") @db.Uuid
@@ -217,19 +211,6 @@ model PasswordReset {
   @@map("password_resets")
 }
 
-model RecoveryCode {
-  id       String    @id @default(uuid()) @db.Uuid
-  tenantId String    @map("tenant_id") @db.Uuid
-  tenant   Tenant    @relation(fields: [tenantId], references: [id])
-  userId   String    @map("user_id") @db.Uuid
-  user     User      @relation(fields: [tenantId, userId], references: [tenantId, id])
-  codeHash String    @map("code_hash")
-  usedAt   DateTime? @map("used_at") @db.Timestamptz
-
-  @@unique([tenantId, userId, codeHash])
-  @@map("recovery_codes")
-}
-
 model Store {
   id        String   @id @default(uuid()) @db.Uuid
   tenantId  String   @unique @map("tenant_id") @db.Uuid
@@ -244,7 +225,6 @@ model TenantSettings {
   id                String  @id @default(uuid()) @db.Uuid
   tenantId          String  @unique @map("tenant_id") @db.Uuid
   tenant            Tenant  @relation(fields: [tenantId], references: [id])
-  mfaRequiredForAll Boolean @default(false) @map("mfa_required_for_all")
   analystCanExport  Boolean @default(true) @map("analyst_can_export")
   priceTolerance    Decimal @default(0) @map("price_tolerance") @db.Decimal(12, 3)
   stockThreshold    Int     @default(0) @map("stock_threshold")

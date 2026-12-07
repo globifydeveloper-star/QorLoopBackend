@@ -59,32 +59,22 @@ describe('tenant settings', () => {
     { thresholds: { staleHours: 0 } }, { thresholds: { staleHours: 1.5 } }, { thresholds: { staleHours: 8761 } },
     { thresholds: { stockThreshold: -1 } }, { thresholds: { priceTolerance: 0.0001 } }, { thresholds: {} },
     { profile: { name: ' ' } }, { profile: { name: 'x', email: 'not-stored' } }, { timeZone: 'UTC' }, { currency: 'USD' },
-    { pricing: { rounding: '1.00' } }, { security: { mfaRequiredForAll: 'true' } }, { tenantId: 'other' },
+    { pricing: { rounding: '1.00' } }, { security: { mfaRequiredForAll: true } }, { tenantId: 'other' },
   ])('rejects invalid or unstored fields %j', async fields => { expect((await put(fields)).statusCode).toBe(400); });
   it('requires a revision and a change', async () => {
     expect((await h.request('PUT', '/api/settings', a, a.owner, { profile: { name: 'x' } })).statusCode).toBe(400);
     expect((await put({})).statusCode).toBe(400);
   });
-  it('uses Owner/Admin for ordinary edits; only Owner can change MFA policy', async () => {
+  it('uses Owner/Admin for ordinary edits', async () => {
     for (const who of [manager, analyst]) {
       expect((await get(a, who)).statusCode).toBe(200);
       expect((await put({ thresholds: { staleHours: 48 } }, who)).statusCode).toBe(403);
     }
     expect((await put({ thresholds: { staleHours: 48 } }, admin)).statusCode).toBe(200);
-    expect((await put({ security: { mfaRequiredForAll: true } }, admin)).statusCode).toBe(403);
     expect((await put({ security: { analystCanExport: false } }, admin)).statusCode).toBe(200);
     const me = await h.request('GET', '/api/auth/me', a, analyst);
     expect(me.json().data.permissions).not.toContain('reports.export');
-    // The authenticator app is optional (ADR 021): an Owner without one cannot require it for everyone.
-    expect((await put({ security: { mfaRequiredForAll: true } })).statusCode).toBe(409);
-    const ownerId = (await h.fixture.prisma.user.findFirstOrThrow({ where: { tenantId: a.id, name: 'Owner' } })).id;
-    await h.fixture.prisma.user.update({ where: { id: ownerId }, data: { mfaSecret: 'sealed-app-secret' } });
-    expect((await put({ security: { mfaRequiredForAll: true } })).statusCode).toBe(200);
-    const blocked = await get(a, analyst);
-    expect(blocked.statusCode).toBe(403);
-    expect(blocked.json().error.code).toBe('AUTHENTICATOR_SETUP_REQUIRED');
-    expect((await put({ security: { mfaRequiredForAll: false } })).statusCode).toBe(200);
-    await h.fixture.prisma.user.update({ where: { id: ownerId }, data: { mfaSecret: null } });
+    expect((await get(a, a.owner)).json().data.security).toEqual({ analystCanExport: false });
   });
   it('requires the correct tenant session, Origin and CSRF', async () => {
     expect((await h.request('GET', '/api/settings', a)).statusCode).toBe(401);

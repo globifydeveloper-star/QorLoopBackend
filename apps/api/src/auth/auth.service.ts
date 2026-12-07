@@ -1,10 +1,9 @@
 import { Inject, Injectable, Optional, BadRequestException, ConflictException, ForbiddenException, HttpException, NotFoundException, UnauthorizedException } from '@nestjs/common';
-import { generateSecret, generateURI, verify as verifyTotp } from 'otplib';
 import { z } from 'zod';
 import { Database, type TenantData, type Role } from '../../../../packages/db/src/database.js';
 import type { Config } from '../../../../packages/shared/src/config.js';
 import * as contracts from '../../../../packages/shared/src/contracts.js';
-import { digest, opaqueToken, hashPassword, verifyPassword, matchesDigest, seal, unseal } from '../../../../packages/shared/src/security.js';
+import { digest, opaqueToken, hashPassword, verifyPassword, matchesDigest, seal } from '../../../../packages/shared/src/security.js';
 import { deviceLabel, generateOtp, maskEmail, OTP, otpHash, otpMatches, SESSION_LIMITS, STEP_UP, stepUpWindowMs, type StepUpWindow } from '../../../../packages/shared/src/otp.js';
 import type { MailTrigger } from '../../../../packages/shared/src/mail.js';
 import { hasPermission, type Permission } from '../../../../packages/core/src/roles.js';
@@ -24,18 +23,18 @@ export interface RequestContext {
 }
 export type Principal = Awaited<ReturnType<AuthService['checkSession']>>;
 export type MailMessage = { to: string; subject: string; text: string };
-export type SessionState = 'authenticated' | 'authenticator_setup_required';
+export type SessionState = 'authenticated';
 /** A new session, and the device cookie to set when this browser became (or stays) trusted. */
 export type SessionIssue = {
   kind: 'session'; token: string; csrfToken: string; expiresAt: Date; state: SessionState;
-  device: { token: string; expiresAt: Date } | null; recoveryCodes?: string[];
+  device: { token: string; expiresAt: Date } | null;
 };
-/** Password accepted on an unknown device: the second factor is next. */
+/** Password accepted on an unknown device: the emailed one-time code is next. */
 export type ChallengeIssue = {
-  kind: 'challenge'; challengeToken: string; state: 'otp_required' | 'totp_required'; challengeExpiresAt: Date;
-  resendAvailableAt: Date | null; maskedEmail: string | null;
+  kind: 'challenge'; challengeToken: string; state: 'otp_required'; challengeExpiresAt: Date;
+  resendAvailableAt: Date | null; maskedEmail: string;
 };
-type Code = 'CHALLENGE_EXPIRED' | 'OTP_INVALID' | 'OTP_LOCKED' | 'OTP_SEND_LIMIT' | 'STEP_UP_REQUIRED' | 'AUTHENTICATOR_SETUP_REQUIRED';
+type Code = 'CHALLENGE_EXPIRED' | 'OTP_INVALID' | 'OTP_LOCKED' | 'OTP_SEND_LIMIT' | 'STEP_UP_REQUIRED';
 const fail = (status: number, code: Code, message: string, meta?: Record<string, unknown>) => new HttpException({ code, message, ...(meta ? { meta } : {}) }, status);
 const DAY = 86_400_000;
 type CheckOutcome = { ok: true } | { ok: false; attemptsLeft: number };
@@ -51,18 +50,15 @@ export class AuthService {
 
   // ───────────── sessions ─────────────
 
-  private needsAuthenticator(tenant: { settings: { mfaRequiredForAll: boolean } | null }, user: { mfaSecret: string | null }) {
-    return Boolean(tenant.settings?.mfaRequiredForAll) && !user.mfaSecret;
-  }
   /** A session bound to `deviceId` (null: shared computer, 12 hours), 20 days from now at most. */
-  /** `freshFactor`: the second factor was checked just now (a sign-in with a code), which counts as a step-up. */
-  private async issue(data: TenantData, user: { id: string; mfaSecret: string | null }, deviceId: string | null, ctx: RequestContext,
+  /** `freshFactor`: the emailed code was checked just now (a sign-in with a code), which counts as a step-up. */
+  private async issue(data: TenantData, user: { id: string }, deviceId: string | null, ctx: RequestContext,
     device: SessionIssue['device'] = null, freshFactor = false): Promise<SessionIssue> {
     const token = opaqueToken(), csrfToken = opaqueToken();
     const expiresAt = new Date(Date.now() + (deviceId ? this.config.SESSION_MAX_DAYS * DAY : SESSION_LIMITS.sharedHours * 3_600_000));
     await data.createSession({ userId: user.id, tokenHash: digest(token), csrfHash: digest(csrfToken), assurance: 'full', expiresAt, deviceId,
       userAgent: deviceLabel(ctx.userAgent), stepUpAt: freshFactor ? new Date() : null });
-    return { kind: 'session', token, csrfToken, expiresAt, state: this.needsAuthenticator(await data.tenant(), user) ? 'authenticator_setup_required' : 'authenticated', device };
+    return { kind: 'session', token, csrfToken, expiresAt, state: 'authenticated', device };
   }
   /** This browser's trusted device for the user, or null (unknown, another user's, or expired). */
   private async knownDevice(data: TenantData, ctx: RequestContext, userId: string) {
@@ -86,10 +82,10 @@ export class AuthService {
 
   /**
    * Every authenticated request: the 20-day hard limit, 7 days idle, the device binding (a session cookie without its
-   * device cookie is refused), an active membership, CSRF on mutations, the store's authenticator policy, the
-   * permission and, for sensitive actions, a fresh step-up. `stepUp: 'single'` also consumes the step-up.
+   * device cookie is refused), an active membership, CSRF on mutations, the permission and, for sensitive actions, a
+   * fresh step-up. `stepUp: 'single'` also consumes the step-up.
    */
-  async checkSession(data: TenantData, ctx: RequestContext, options: { partial?: boolean; mutation?: boolean; permission?: Permission; touch?: boolean; stepUp?: StepUpWindow } = {}) {
+  async checkSession(data: TenantData, ctx: RequestContext, options: { mutation?: boolean; permission?: Permission; touch?: boolean; stepUp?: StepUpWindow } = {}) {
     const session = ctx.token ? await data.sessionByHash(digest(ctx.token)) : null;
     if (!session) throw new UnauthorizedException({ code: 'UNAUTHENTICATED', message: 'Sign in to continue' });
     const now = Date.now();
@@ -101,9 +97,6 @@ export class AuthService {
     if (!member?.active) throw new UnauthorizedException('Session expired or invalid');
     if (options.mutation && (!ctx.csrf || !matchesDigest(ctx.csrf, session.csrfHash))) throw new ForbiddenException({ code: 'CSRF_REQUIRED', message: 'CSRF token required' });
     const tenant = await data.tenant();
-    if (!options.partial && this.needsAuthenticator(tenant, session.user)) {
-      throw fail(403, 'AUTHENTICATOR_SETUP_REQUIRED', 'This store requires an authenticator app; set it up to continue');
-    }
     if (options.permission && !hasPermission(member.role, options.permission, tenant.settings?.analystCanExport ?? true)) {
       throw new ForbiddenException('Permission denied');
     }
@@ -117,7 +110,7 @@ export class AuthService {
     return { session, user: session.user, member, tenant };
   }
   /** `timeout` (ms) only for the few bulk requests that must stay one transaction (adopting prices); others keep Database.run's 20 s. */
-  authenticated<T>(ctx: RequestContext, options: { partial?: boolean; mutation?: boolean; permission?: Permission; timeout?: number; stepUp?: StepUpWindow }, action: (data: TenantData, principal: Principal) => Promise<T>) {
+  authenticated<T>(ctx: RequestContext, options: { mutation?: boolean; permission?: Permission; timeout?: number; stepUp?: StepUpWindow }, action: (data: TenantData, principal: Principal) => Promise<T>) {
     return this.db.run(ctx.tenantId, async data => action(data, await this.checkSession(data, ctx, options)), { timeout: options.timeout });
   }
   private publicUser(user: { id: string; email: string; name: string }) { return { id: user.id, email: user.email, name: user.name }; }
@@ -148,28 +141,16 @@ export class AuthService {
     await data.event('auth.otp_sent', user.id, challenge.id, requestId, { purpose: challenge.purpose, sendNo });
     return { expiresAt, resendAvailableAt: sendNo < OTP.maxSends ? new Date(now.getTime() + OTP.resendCooldownMs) : null };
   }
-  private async totpMatches(data: TenantData, user: { id: string; mfaSecret: string | null; lastTotpStep: number | null }, code: string) {
-    if (!user.mfaSecret) return false;
-    const secret = await unseal<string>(user.mfaSecret, this.config.AUTH_SECRET);
-    const result = await verifyTotp({ secret, token: code, epochTolerance: 30, ...(user.lastTotpStep == null ? {} : { afterTimeStep: user.lastTotpStep }) });
-    if (!result.valid || !('timeStep' in result)) return false;
-    await data.updateUser(user.id, { lastTotpStep: result.timeStep });
-    return true;
-  }
   /**
-   * Checks one answer to a challenge: the emailed code, the app's code or a recovery code. A wrong answer counts an
-   * attempt (written: the caller returns, never throws, inside the transaction); the fifth wrong answer locks it.
+   * Checks the emailed code against a challenge. A wrong code counts an attempt (written: the caller returns, never
+   * throws, inside the transaction); the fifth wrong code locks it.
    */
   private async check(data: TenantData, challenge: { id: string; method: string; attempts: number; purpose: string; codeHash: string | null },
-    user: { id: string; mfaSecret: string | null; lastTotpStep: number | null }, answer: { code?: string; recoveryCode?: string }, requestId: string): Promise<CheckOutcome> {
-    const ok = answer.recoveryCode
-      ? challenge.method === 'totp' && (await data.consumeRecovery(user.id, digest(answer.recoveryCode))).count > 0
-      : challenge.method === 'email' ? otpMatches(this.config.AUTH_SECRET, challenge.id, answer.code ?? '', challenge.codeHash)
-        : await this.totpMatches(data, user, answer.code ?? '');
+    user: { id: string }, code: string, requestId: string): Promise<CheckOutcome> {
+    const ok = challenge.method === 'email' && otpMatches(this.config.AUTH_SECRET, challenge.id, code, challenge.codeHash);
     if (ok) {
       await data.updateChallenge(challenge.id, { consumedAt: new Date() });
-      if (answer.recoveryCode) await data.event('auth.recovery_used', user.id, user.id, requestId);
-      await data.event('auth.otp_verified', user.id, challenge.id, requestId, { purpose: challenge.purpose, method: answer.recoveryCode ? 'recovery_code' : challenge.method });
+      await data.event('auth.otp_verified', user.id, challenge.id, requestId, { purpose: challenge.purpose, method: 'email' });
       return { ok: true };
     }
     const attempts = challenge.attempts + 1, attemptsLeft = Math.max(0, OTP.maxAttempts - attempts);
@@ -183,18 +164,11 @@ export class AuthService {
       ? fail(401, 'OTP_LOCKED', 'Too many wrong codes; sign in again', { attemptsLeft: 0 })
       : fail(401, 'OTP_INVALID', 'That code is not right', { attemptsLeft: outcome.attemptsLeft });
   }
-  private challengeView(challengeToken: string, method: string, user: { email: string }, sent: { expiresAt: Date; resendAvailableAt: Date | null } | null, expiresAt: Date): ChallengeIssue {
-    return {
-      kind: 'challenge', challengeToken, state: method === 'totp' ? 'totp_required' : 'otp_required',
-      challengeExpiresAt: sent?.expiresAt ?? expiresAt, resendAvailableAt: sent?.resendAvailableAt ?? null, maskedEmail: method === 'email' ? maskEmail(user.email) : null,
-    };
-  }
-
   // ───────────── sign-in ─────────────
 
   /**
    * Password first (unchanged generic 401). On this user's trusted device a session follows at once. Otherwise a
-   * challenge: the authenticator app when the user has one (the email code is not offered instead), else an emailed code.
+   * challenge: a one-time code is emailed to the user.
    */
   async login(ctx: RequestContext, input: z.infer<typeof contracts.login>): Promise<SessionIssue | ChallengeIssue> {
     const result = await this.db.run(ctx.tenantId, async data => {
@@ -212,23 +186,23 @@ export class AuthService {
         await data.event('auth.login_succeeded', user.id, user.id, ctx.requestId, { newDevice: false });
         return this.issue(data, user, device.id, ctx);
       }
-      const method = user.mfaSecret ? 'totp' : 'email';
-      if (method === 'email') {
-        const refusal = await this.sendRefusal(data, user.id, null);
-        if (refusal) {
-          await data.event('auth.otp_send_limited', user.id, user.id, ctx.requestId, { purpose: 'login' });
-          return { kind: 'limited' as const, ...refusal };
-        }
+      const refusal = await this.sendRefusal(data, user.id, null);
+      if (refusal) {
+        await data.event('auth.otp_send_limited', user.id, user.id, ctx.requestId, { purpose: 'login' });
+        return { kind: 'limited' as const, ...refusal };
       }
       await data.closeChallenges(user.id, 'login');
-      const challengeToken = opaqueToken(), expiresAt = new Date(Date.now() + OTP.ttlMs);
-      const challenge = await data.createChallenge({ userId: user.id, purpose: 'login', method, challengeHash: digest(challengeToken), trustDevice: !input.sharedDevice, expiresAt });
-      const sent = method === 'email' ? await this.sendCode(data, challenge, user, ctx.requestId) : null;
-      return this.challengeView(challengeToken, method, user, sent, expiresAt);
+      const challengeToken = opaqueToken();
+      const challenge = await data.createChallenge({ userId: user.id, purpose: 'login', method: 'email', challengeHash: digest(challengeToken), trustDevice: !input.sharedDevice, expiresAt: new Date(Date.now() + OTP.ttlMs) });
+      const sent = await this.sendCode(data, challenge, user, ctx.requestId);
+      return {
+        kind: 'challenge', challengeToken, state: 'otp_required', challengeExpiresAt: sent.expiresAt,
+        resendAvailableAt: sent.resendAvailableAt, maskedEmail: maskEmail(user.email),
+      } satisfies ChallengeIssue;
     });
     if (!result) throw new UnauthorizedException('Invalid email or password');
     if (result.kind === 'limited') throw fail(429, 'OTP_SEND_LIMIT', 'Too many codes were sent; try again later', { retryAfterSeconds: result.retryAfterSeconds });
-    if (result.kind === 'challenge' && result.state === 'otp_required') this.nudgeMail();
+    if (result.kind === 'challenge') this.nudgeMail();
     return result;
   }
   private async openLoginChallenge(data: TenantData, ctx: RequestContext) {
@@ -236,13 +210,12 @@ export class AuthService {
     if (!challenge || challenge.purpose !== 'login' || challenge.consumedAt || challenge.expiresAt <= new Date()) return null;
     return (await data.membership(challenge.userId))?.active ? challenge : null;
   }
-  /** The second factor on a new device: a session, and this browser trusted for 90 days unless it is a shared computer. */
-  async verifyLogin(ctx: RequestContext, answer: { code?: string; recoveryCode?: string }) {
+  /** The emailed code on a new device: a session, and this browser trusted for 90 days unless it is a shared computer. */
+  async verifyLogin(ctx: RequestContext, code: string) {
     const result = await this.db.run(ctx.tenantId, async data => {
       const challenge = await this.openLoginChallenge(data, ctx);
-      if (!challenge) return { kind: 'expired' as const };
-      if (answer.recoveryCode && challenge.method !== 'totp') return { kind: 'expired' as const };
-      const outcome = await this.check(data, challenge, challenge.user, answer, ctx.requestId);
+      if (!challenge || challenge.method !== 'email') return { kind: 'expired' as const };
+      const outcome = await this.check(data, challenge, challenge.user, code, ctx.requestId);
       if (!outcome.ok) return { kind: 'wrong' as const, ...outcome };
       let deviceId: string | null = null, cookie: SessionIssue['device'] = null;
       if (challenge.trustDevice) {
@@ -306,23 +279,20 @@ export class AuthService {
       permissions: (await import('../../../../packages/core/src/roles.js')).ROLE_PERMISSIONS[p.member.role]
         .filter(permission => hasPermission(p.member.role, permission, p.tenant.settings?.analystCanExport ?? true)),
       tenant: { id: p.tenant.id, name: p.tenant.name, slug: p.tenant.slug },
-      mfaEnabled: Boolean(p.user.mfaSecret), expiresAt: p.session.expiresAt, ...this.stepUpView(p.session.stepUpAt),
+      expiresAt: p.session.expiresAt, ...this.stepUpView(p.session.stepUpAt),
     }));
   }
   /** Public only at the guard layer so missing/expired cookies can receive a precise 401. No session touch. */
   async sessionStatus(ctx: RequestContext) {
     return this.db.readSnapshot(ctx.tenantId, async data => {
-      const p = await this.checkSession(data, ctx, { partial: true, touch: false });
-      const state: SessionState = this.needsAuthenticator(p.tenant, p.user) ? 'authenticator_setup_required' : 'authenticated';
-      return {
-        state, expiresAt: p.session.expiresAt, idleExpiresAt: this.idleExpiry(p.session),
-        nextAction: state === 'authenticated' ? 'none' : 'setup_authenticator', ...this.stepUpView(p.session.stepUpAt),
-      };
+      const p = await this.checkSession(data, ctx, { touch: false });
+      const state: SessionState = 'authenticated';
+      return { state, expiresAt: p.session.expiresAt, idleExpiresAt: this.idleExpiry(p.session), nextAction: 'none', ...this.stepUpView(p.session.stepUpAt) };
     });
   }
   /** Ends this session; the device stays trusted (signing in again on it needs only the password). */
   async logout(ctx: RequestContext) {
-    return this.authenticated(ctx, { partial: true, mutation: true }, async (data, p) => {
+    return this.authenticated(ctx, { mutation: true }, async (data, p) => {
       await data.deleteSession(p.session.id);
       await data.event('auth.logout', p.user.id, p.session.id, ctx.requestId);
       return { success: true };
@@ -333,35 +303,31 @@ export class AuthService {
 
   async startStepUp(ctx: RequestContext) {
     const result = await this.authenticated(ctx, { mutation: true }, async (data, p) => {
-      const method = p.user.mfaSecret ? 'totp' : 'email';
-      if (method === 'email') {
-        const open = await data.openStepUp(p.session.id);
-        const refusal = await this.sendRefusal(data, p.user.id, open && open.expiresAt > new Date() ? open : null);
-        if (refusal) {
-          await data.event('auth.otp_send_limited', p.user.id, p.session.id, ctx.requestId, { purpose: 'step_up' });
-          return { kind: 'limited' as const, ...refusal };
-        }
+      const open = await data.openStepUp(p.session.id);
+      const refusal = await this.sendRefusal(data, p.user.id, open && open.expiresAt > new Date() ? open : null);
+      if (refusal) {
+        await data.event('auth.otp_send_limited', p.user.id, p.session.id, ctx.requestId, { purpose: 'step_up' });
+        return { kind: 'limited' as const, ...refusal };
       }
       await data.closeChallenges(p.user.id, 'step_up', p.session.id);
-      const expiresAt = new Date(Date.now() + OTP.ttlMs);
-      const challenge = await data.createChallenge({ userId: p.user.id, purpose: 'step_up', method, challengeHash: digest(opaqueToken()), sessionId: p.session.id, expiresAt });
-      const sent = method === 'email' ? await this.sendCode(data, challenge, p.user, ctx.requestId) : null;
-      return { kind: 'started' as const, method, expiresAt: sent?.expiresAt ?? expiresAt, resendAvailableAt: sent?.resendAvailableAt ?? null, maskedEmail: method === 'email' ? maskEmail(p.user.email) : null };
+      const challenge = await data.createChallenge({ userId: p.user.id, purpose: 'step_up', method: 'email', challengeHash: digest(opaqueToken()), sessionId: p.session.id, expiresAt: new Date(Date.now() + OTP.ttlMs) });
+      const sent = await this.sendCode(data, challenge, p.user, ctx.requestId);
+      return { kind: 'started' as const, method: 'email' as const, expiresAt: sent.expiresAt, resendAvailableAt: sent.resendAvailableAt, maskedEmail: maskEmail(p.user.email) };
     });
     if (result.kind === 'limited') throw fail(429, 'OTP_SEND_LIMIT', 'Too many codes were sent; try again later', { retryAfterSeconds: result.retryAfterSeconds });
-    if (result.method === 'email') this.nudgeMail();
+    this.nudgeMail();
     const { kind: _kind, ...view } = result;
     return view;
   }
-  async verifyStepUp(ctx: RequestContext, answer: { code?: string; recoveryCode?: string }) {
+  async verifyStepUp(ctx: RequestContext, code: string) {
     const result = await this.authenticated(ctx, { mutation: true }, async (data, p) => {
       const challenge = await data.openStepUp(p.session.id);
-      if (!challenge || challenge.expiresAt <= new Date() || (answer.recoveryCode && challenge.method !== 'totp')) return { kind: 'expired' as const };
-      const outcome = await this.check(data, challenge, p.user, answer, ctx.requestId);
+      if (!challenge || challenge.expiresAt <= new Date() || challenge.method !== 'email') return { kind: 'expired' as const };
+      const outcome = await this.check(data, challenge, p.user, code, ctx.requestId);
       if (!outcome.ok) return { kind: 'wrong' as const, ...outcome };
       const now = new Date();
       await data.setStepUp(p.session.id, now);
-      await data.event('auth.step_up_verified', p.user.id, p.session.id, ctx.requestId, { method: answer.recoveryCode ? 'recovery_code' : challenge.method });
+      await data.event('auth.step_up_verified', p.user.id, p.session.id, ctx.requestId, { method: 'email' });
       return { kind: 'ok' as const, ...this.stepUpView(now) };
     });
     if (result.kind === 'expired') throw fail(401, 'CHALLENGE_EXPIRED', 'Ask for a new code');
@@ -404,7 +370,7 @@ export class AuthService {
     });
     return { success: true };
   }
-  /** Signs the user out everywhere, trusted devices included; the authenticator app stays enrolled. */
+  /** Signs the user out everywhere, trusted devices included: every browser needs an emailed code again. */
   async reset(ctx: RequestContext, input: z.infer<typeof contracts.resetPassword>) {
     const passwordHash = await hashPassword(input.password);
     return this.db.run(ctx.tenantId, async data => {
@@ -479,64 +445,10 @@ export class AuthService {
     });
   }
 
-  // ───────────── authenticator app (optional, the stronger factor) ─────────────
-
-  async setupAuthenticator(ctx: RequestContext, password: string) {
-    return this.authenticated(ctx, { partial: true, mutation: true }, async (data, p) => {
-      if (p.user.mfaSecret) throw new ConflictException('An authenticator app is already set up');
-      if (!await verifyPassword(password, p.user.passwordHash)) throw new UnauthorizedException('Invalid credentials');
-      const secret = generateSecret();
-      await data.updateUser(p.user.id, { pendingMfaSecret: await seal(secret, this.config.AUTH_SECRET), pendingMfaExpiresAt: new Date(Date.now() + 600_000) });
-      await data.event('auth.mfa_setup_started', p.user.id, p.user.id, ctx.requestId);
-      return { totpUri: generateURI({ issuer: 'Qorloop', label: p.tenant.slug + ':' + p.user.email, secret }), expiresIn: 600 };
-    });
-  }
-  /** Enrols the app (ten recovery codes, shown once). Other devices are signed out: from now on they need the app. */
-  async confirmAuthenticator(ctx: RequestContext, code: string) {
-    const result = await this.authenticated(ctx, { partial: true, mutation: true }, async (data, p) => {
-      if (p.user.mfaSecret) throw new ConflictException('An authenticator app is already set up');
-      if (!p.user.pendingMfaSecret || !p.user.pendingMfaExpiresAt || p.user.pendingMfaExpiresAt <= new Date()) throw new BadRequestException('Start the authenticator setup first');
-      const secret = await unseal<string>(p.user.pendingMfaSecret, this.config.AUTH_SECRET);
-      const verification = await verifyTotp({ secret, token: code, epochTolerance: 30 });
-      if (!verification.valid || !('timeStep' in verification)) {
-        await data.event('auth.mfa_failed', p.user.id, p.user.id, ctx.requestId);
-        return null;
-      }
-      await data.updateUser(p.user.id, { mfaSecret: p.user.pendingMfaSecret, pendingMfaSecret: null, pendingMfaExpiresAt: null, lastTotpStep: verification.timeStep });
-      const recoveryCodes = Array.from({ length: 10 }, opaqueToken);
-      await data.replaceRecoveryCodes(p.user.id, recoveryCodes.map(digest));
-      await data.signOutUserExcept(p.user.id, p.session.id);
-      await data.event('auth.mfa_enrolled', p.user.id, p.user.id, ctx.requestId);
-      return { recoveryCodes };
-    });
-    if (!result) throw new UnauthorizedException('Invalid or already used code');
-    return result;
-  }
-  /** Security step-up (with the app). Refused while the store requires an authenticator app. */
-  async disableAuthenticator(ctx: RequestContext) {
-    return this.authenticated(ctx, { mutation: true, stepUp: 'security' }, async (data, p) => {
-      if (!p.user.mfaSecret) throw new NotFoundException('No authenticator app is set up');
-      if (p.tenant.settings?.mfaRequiredForAll) throw new ConflictException('This store requires an authenticator app');
-      await data.updateUser(p.user.id, { mfaSecret: null, lastTotpStep: null, pendingMfaSecret: null, pendingMfaExpiresAt: null });
-      await data.replaceRecoveryCodes(p.user.id, []);
-      await data.event('auth.mfa_disabled', p.user.id, p.user.id, ctx.requestId);
-      return { success: true };
-    });
-  }
-  async regenerateRecoveryCodes(ctx: RequestContext) {
-    return this.authenticated(ctx, { mutation: true, stepUp: 'security' }, async (data, p) => {
-      if (!p.user.mfaSecret) throw new NotFoundException('No authenticator app is set up');
-      const recoveryCodes = Array.from({ length: 10 }, opaqueToken);
-      await data.replaceRecoveryCodes(p.user.id, recoveryCodes.map(digest));
-      await data.event('auth.recovery_codes_regenerated', p.user.id, p.user.id, ctx.requestId);
-      return { recoveryCodes };
-    });
-  }
-
   // ───────────── sessions screen ─────────────
 
   async listSessions(ctx: RequestContext) {
-    return this.authenticated(ctx, { partial: true }, async (data, p) => ({
+    return this.authenticated(ctx, {}, async (data, p) => ({
       items: (await data.userSessions(p.user.id)).map(s => ({
         id: s.id, current: s.id === p.session.id, deviceLabel: s.userAgent ?? 'Unknown device', trustedDevice: s.deviceId !== null,
         createdAt: s.createdAt, lastSeenAt: s.lastSeenAt, expiresAt: s.expiresAt, idleExpiresAt: this.idleExpiry(s),
@@ -545,7 +457,7 @@ export class AuthService {
   }
   /** Signs out one session; a session on a trusted device also removes that device's trust. */
   async revokeSession(ctx: RequestContext, id: string) {
-    return this.authenticated(ctx, { partial: true, mutation: true }, async (data, p) => {
+    return this.authenticated(ctx, { mutation: true }, async (data, p) => {
       const target = (await data.userSessions(p.user.id)).find(s => s.id === id);
       if (!target) throw new NotFoundException('Session not found');
       if (target.deviceId) await data.deleteDevice(p.user.id, target.deviceId);
@@ -643,8 +555,7 @@ export class AuthService {
   /**
    * Operations only (provision-store recover-owner), after support has confirmed the Owner's identity outside Qorloop.
    * Signs the Owner out everywhere, moves the account to the new address and mails a password link there (24 hours) and
-   * a notice to the old address. Never returns the link. The authenticator app, if any, is removed: the Owner sets a
-   * new password and, if wanted, a new app.
+   * a notice to the old address. Never returns the link.
    */
   async recoverOwner(tenantId: string, currentEmail: string, newEmail: string) {
     return this.db.run(tenantId, async data => {
@@ -654,8 +565,7 @@ export class AuthService {
       if (currentEmail !== newEmail && await data.userByEmail(newEmail)) throw new ConflictException('Another account of this store uses the new address');
       const count = await data.signOutUserExcept(user.id, null);
       await data.invalidateResets(user.id);
-      await data.updateUser(user.id, { email: newEmail, mfaSecret: null, lastTotpStep: null, pendingMfaSecret: null, pendingMfaExpiresAt: null });
-      await data.replaceRecoveryCodes(user.id, []);
+      await data.updateUser(user.id, { email: newEmail });
       const token = opaqueToken();
       const reset = await data.createReset({ userId: user.id, tokenHash: digest(token), expiresAt: new Date(Date.now() + DAY) });
       const tenant = await data.tenant();

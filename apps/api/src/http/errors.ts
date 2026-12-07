@@ -7,7 +7,7 @@ const codes: Record<number, string> = { 400: 'VALIDATION_ERROR', 401: 'UNAUTHENT
 /** Codes a client acts on (ADR 021). Any other code is replaced by the generic one for its status. */
 const sessionCodes: Record<string, number> = {
   UNAUTHENTICATED: 401, SESSION_EXPIRED: 401, CSRF_REQUIRED: 403,
-  AUTHENTICATOR_SETUP_REQUIRED: 403, STEP_UP_REQUIRED: 403,
+  STEP_UP_REQUIRED: 403,
   CHALLENGE_EXPIRED: 401, OTP_INVALID: 401, OTP_LOCKED: 401, OTP_SEND_LIMIT: 429,
 };
 

@@ -8,7 +8,7 @@
  * The first form migrates the database and creates the store idempotently. The second resends the Owner invitation of a
  * store that has no active Owner yet (for example after the 48-hour link expired). The third moves an Owner who lost their
  * mailbox to a new address (ADR 021): only after support has confirmed the person's identity outside Qorloop (the
- * documented procedure); it signs the Owner out everywhere, removes the authenticator app and mails a 24-hour password
+ * documented procedure); it signs the Owner out everywhere and mails a 24-hour password
  * link to the new address and a notice to the old one. No command prints a code, a token or a link.
  */
 import { parseArgs } from 'node:util';

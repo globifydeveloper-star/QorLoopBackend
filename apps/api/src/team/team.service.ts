@@ -9,7 +9,7 @@ export class TeamService {
     return this.auth.authenticated(ctx, { permission: 'team.view' }, async data =>
       (await data.members()).map(member => ({
         id: member.id, role: member.role, active: member.active, createdAt: member.createdAt,
-        user: { id: member.user.id, email: member.user.email, name: member.user.name, mfaEnabled: Boolean(member.user.mfaSecret) },
+        user: { id: member.user.id, email: member.user.email, name: member.user.name },
       })),
     );
   }

@@ -1,14 +1,13 @@
 import { afterAll, beforeAll, describe, expect, it } from '@jest/globals';
 import { performance } from 'node:perf_hooks';
 import ExcelJS from 'exceljs';
-import { generateSecret } from 'otplib';
 import pg from 'pg';
 import type { HTTPMethods } from 'fastify';
 import { buildApp } from '../app.js';
 import { createHarness, password, testServices, type Harness, type Session, type Store } from './harness.js';
 import { processUpload } from '../../../worker/src/process-upload.js';
 import { applyUpload } from '../../../worker/src/apply-upload.js';
-import { digest, opaqueToken, seal, unseal } from '../../../../packages/shared/src/security.js';
+import { unseal } from '../../../../packages/shared/src/security.js';
 import type { Database } from '../../../../packages/db/src/database.js';
 
 /**
@@ -226,20 +225,6 @@ realPostgres('tenant row lock FOR NO KEY UPDATE (real PostgreSQL)', () => {
       expect(statuses(await gated(s.id, [verify, verify]))).toEqual([200, 401]);
       expect(await h.fixture.prisma.session.count({ where: { tenantId: s.id, userId: owner.id } })).toBe(before + 1);
       expect(await h.fixture.prisma.auditEvent.count({ where: { tenantId: s.id, action: 'auth.otp_verified', actorId: owner.id } })).toBe(1);
-    });
-
-    it('one recovery code completes an authenticator sign-in only once', async () => {
-      const owner = await ownerOf(s);
-      const code = opaqueToken();
-      await h.fixture.prisma.user.update({ where: { id: owner.id }, data: { mfaSecret: await seal(generateSecret(), h.config.AUTH_SECRET) } });
-      try {
-        await h.fixture.database.run(s.id, d => d.replaceRecoveryCodes(owner.id, [digest(code), digest(opaqueToken())]));
-        const challenge = await challengeFor(s, owner.email);
-        const recover = () => concurrent('POST', '/api/auth/otp/recovery', s, challenge, { code });
-        expect(statuses(await gated(s.id, [recover, recover]))).toEqual([200, 401]);
-        expect(await h.fixture.prisma.auditEvent.count({ where: { tenantId: s.id, action: 'auth.recovery_used', actorId: owner.id } })).toBe(1);
-        expect(await h.fixture.prisma.recoveryCode.count({ where: { tenantId: s.id, userId: owner.id, usedAt: { not: null } } })).toBe(1);
-      } finally { await h.fixture.prisma.user.update({ where: { id: owner.id }, data: { mfaSecret: null } }); }
     });
 
     it('a role change and a removal racing between the last two Owners leave one active Owner', async () => {

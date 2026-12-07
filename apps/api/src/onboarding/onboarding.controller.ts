@@ -18,7 +18,7 @@ const pendingUpload = {
 export const onboardingSchema = {
   type: 'object', additionalProperties: false, required: ['steps', 'percent', 'nextStepId', 'complete', 'marketplaces', 'checklist', 'essentials'],
   properties: {
-    checklist: { type: 'array', description: 'Guided checklist. Owner: all items; Admin: all but authenticator_app; Catalogue Manager: erp_upload and marketplace_uploads; Analyst: none', items: {
+    checklist: { type: 'array', description: 'Guided checklist. Owner and Admin: all items; Catalogue Manager: erp_upload and marketplace_uploads; Analyst: none', items: {
       type: 'object', additionalProperties: false, required: ['id', 'required', 'status', 'doneAt', 'canAct', 'detail'], properties: {
         id: { type: 'string', enum: [...CHECKLIST_IDS] }, required: { type: 'boolean' },
         status: { type: 'string', enum: ['done', 'next', 'todo', 'waiting', 'failed', 'defaults', 'customised'] }, doneAt: timestamp,

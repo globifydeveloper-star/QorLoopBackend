@@ -8,6 +8,7 @@ const AUTH_EVENT_LABELS: Record<string, string> = {
   'auth.otp_send_limited': 'Code not sent: too many codes', 'auth.otp_verified': 'Code accepted', 'auth.step_up_verified': 'Identity confirmed with a fresh code',
   'auth.session_revoked': 'Device signed out', 'auth.sessions_revoked_all': 'Signed out on all devices', 'auth.store_sessions_revoked': 'Whole store signed out',
   'auth.password_changed': 'Password changed', 'auth.email_change_requested': 'Email change requested', 'auth.email_changed': 'Sign-in email changed',
+  // Historic: the authenticator app was removed (emailed codes only); older entries keep their labels.
   'auth.mfa_disabled': 'Authenticator app removed', 'auth.recovery_codes_regenerated': 'Recovery codes replaced',
   'support.owner_email_changed': 'Owner account moved by support', 'mail.undeliverable': 'An email could not be delivered',
 };
@@ -31,6 +32,7 @@ export const GROUP_ACTIONS: Record<ActivityGroup, readonly string[]> = {
   catalogue: ['products.activated', 'product.blocked', 'product.unblocked', 'products.blocked', 'products.unblocked', 'category.created', 'category.updated', 'category.deleted', 'category.assigned_from_erp'],
   team_security: ['settings.changed', 'store.provisioned', 'store.data_reset', 'store.storage_cleaned', 'invitation.created', 'invitation.accepted', 'invitation.resent', 'invitation.revoked',
     'team.role_changed', 'team.member_deactivated', 'auth.login_failed', 'auth.password_verified', 'auth.logout', 'auth.password_reset_requested',
+    // Historic authenticator-app events (no longer written), kept so older entries still show.
     'auth.password_reset', 'auth.mfa_setup_started', 'auth.mfa_failed', 'auth.mfa_enrolled', 'auth.mfa_verified', 'auth.recovery_failed', 'auth.recovery_used',
     // ADR 021: email codes, devices, step-up and account changes
     ...AUTH_EVENTS],
@@ -172,6 +174,7 @@ export function presentActivity(action: string, details: unknown, options: { pro
       }
     }
   } else if (action === 'settings.changed') {
+    // mfaRequiredForAll: historic (the setting was removed); older entries still show the change.
     const allowed = ['profile.name', 'priceTolerance', 'stockThreshold', 'staleHours', 'mfaRequiredForAll', 'analystCanExport'];
     summary = 'Store settings changed';
     if (typeof d.field === 'string' && allowed.includes(d.field)) change(d.field, scalar(d.old), scalar(d.new));

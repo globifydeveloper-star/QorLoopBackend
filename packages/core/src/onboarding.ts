@@ -38,7 +38,7 @@ export function onboardingProgress(facts: OnboardingFacts): OnboardingProgress {
   });
   const marketplaceDates = marketplaces.flatMap(m => m.doneAt ? [m.doneAt] : []).sort();
   const definitions: { id: OnboardingStepId; title: string; description: string; required: boolean; target: string; evidence: OnboardingEvidence }[] = [
-    { id: 'owner_mfa', title: 'Secure your account', description: 'An active Owner signs in with two-step verification (an emailed code or an authenticator app).', required: true, target: 'settings.security', evidence: facts.ownerMfa },
+    { id: 'owner_mfa', title: 'Secure your account', description: 'An active Owner signs in with a one-time code emailed to them.', required: true, target: 'settings.security', evidence: facts.ownerMfa },
     { id: 'erp_upload', title: 'Upload your ERP file', description: 'Upload and apply your ERP file to bring your products into Qorloop.', required: true, target: 'uploads.erp', evidence: facts.erpUpload },
     { id: 'marketplace_upload', title: 'Upload at least one marketplace file', description: 'Upload and apply a file from Talabat, Snoonu, Rafeeq or Keeta.', required: true, target: 'uploads.marketplace', evidence: { done: marketplaceDates.length > 0, doneAt: marketplaceDates[0] ?? null } },
     { id: 'first_comparison', title: 'Review the first comparison', description: 'Open Dashboard when a computed comparison contains matched marketplace data.', required: true, target: 'dashboard', evidence: facts.comparison },
@@ -65,7 +65,7 @@ export function emptyOnboardingProgress(): OnboardingProgress {
 
 // ───────────── Guided checklist (docs/plans/onboarding-redesign-backend.md, Part 2) ─────────────
 
-export const CHECKLIST_IDS = ['store_details', 'erp_upload', 'marketplace_uploads', 'price_source', 'first_comparison', 'thresholds', 'authenticator_app', 'invite_team'] as const;
+export const CHECKLIST_IDS = ['store_details', 'erp_upload', 'marketplace_uploads', 'price_source', 'first_comparison', 'thresholds', 'invite_team'] as const;
 export type ChecklistId = typeof CHECKLIST_IDS[number];
 /** The essentials: the Dashboard opens when all of them are done. */
 export const ESSENTIAL_IDS = ['store_details', 'erp_upload', 'marketplace_uploads', 'price_source', 'first_comparison'] as const satisfies readonly ChecklistId[];
@@ -81,8 +81,6 @@ export interface ChecklistFacts {
   comparison: { doneAt: string | null; lastFailureAt: string | null };
   thresholds: { priceTolerance: number; stockThreshold: number; staleHours: number };
   teamInvitationAt: string | null;
-  /** The signed-in user's own authenticator app. */
-  viewerMfa: boolean;
 }
 export interface ChecklistItem {
   id: ChecklistId;
@@ -147,7 +145,6 @@ export function onboardingChecklist(facts: ChecklistFacts, role: ChecklistRole):
         : 'The first comparison runs once the ERP file and a marketplace file are applied' },
     { id: 'thresholds', required: false, status: thresholdsDefault ? 'defaults' : 'customised', doneAt: null, canAct: MANAGERS.includes(role),
       detail: { ...facts.thresholds }, message: '' },
-    { id: 'authenticator_app', required: false, status: facts.viewerMfa ? 'done' : 'todo', doneAt: null, canAct: true, detail: {}, message: '' },
     { id: 'invite_team', required: false, status: facts.teamInvitationAt ? 'done' : 'todo', doneAt: facts.teamInvitationAt, canAct: MANAGERS.includes(role), detail: {}, message: '' },
   ];
   // At most one next: the first essential that is simply to do (waiting and failed keep their status).
@@ -155,7 +152,7 @@ export function onboardingChecklist(facts: ChecklistFacts, role: ChecklistRole):
   if (next) next.status = 'next';
   const essentials = items.filter(i => i.required);
   const done = essentials.filter(i => i.status === 'done').length;
-  const visible = role === 'owner' ? items : role === 'admin' ? items.filter(i => i.id !== 'authenticator_app')
+  const visible = role === 'owner' || role === 'admin' ? items
     : role === 'catalogue_manager' ? items.filter(i => i.id === 'erp_upload' || i.id === 'marketplace_uploads') : [];
   return {
     checklist: visible.map(({ message: _message, ...item }) => item),

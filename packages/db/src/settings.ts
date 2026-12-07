@@ -2,7 +2,7 @@ import type { Prisma } from './generated/client.js';
 import { MARKETPLACES } from '../../core/src/constants.js';
 
 type SettingsWrite = Pick<Prisma.TenantSettingsUncheckedCreateInput,
-  'priceTolerance' | 'stockThreshold' | 'staleHours' | 'mfaRequiredForAll' | 'analystCanExport'>;
+  'priceTolerance' | 'stockThreshold' | 'staleHours' | 'analystCanExport'>;
 
 /** All writes run under Database.run's tenant lock; no new settings storage. */
 export class SettingsRepository {

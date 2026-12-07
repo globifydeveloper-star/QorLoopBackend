@@ -14,7 +14,6 @@ export const DEFAULT_TENANT_SETTINGS = {
   priceTolerance: 0.0,
   stockThreshold: 0,
   staleHours: 12,
-  mfaRequiredForAll: false,
   analystCanExport: true
 } as const;
 

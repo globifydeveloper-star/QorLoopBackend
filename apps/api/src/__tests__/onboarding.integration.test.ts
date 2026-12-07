@@ -152,10 +152,9 @@ describe('GET /api/onboarding', () => {
       expect(essentials.complete).toBe(false);
     }
     const response = await h.request('GET', '/api/onboarding', a, admin);
-    expect(response.body).not.toMatch(/password|mfaSecret|pendingMfa|token|csrf|storageKey|sealedMessage|owner@|admin@/i);
+    expect(response.body).not.toMatch(/password|token|csrf|storageKey|sealedMessage|owner@|admin@/i);
     const owner = await h.fixture.prisma.user.findUniqueOrThrow({ where: { id: ownerId } });
     expect(response.body).not.toContain(owner.passwordHash);
-    if (owner.mfaSecret) expect(response.body).not.toContain(owner.mfaSecret);
     expect(Object.keys(response.json())).toEqual(['data']);
     expect(Object.keys(response.json().data).sort()).toEqual(['checklist', 'complete', 'essentials', 'marketplaces', 'nextStepId', 'percent', 'steps']);
   });
