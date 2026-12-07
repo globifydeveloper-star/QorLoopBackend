@@ -1,4 +1,4 @@
-import type { Prisma } from './generated/client.js';
+import { Prisma } from './generated/client.js';
 import type { ListingWrite, NewProduct, ProductWrite } from '../../core/src/upload/apply.js';
 
 type Tx = Prisma.TransactionClient;
@@ -98,8 +98,15 @@ export class UploadRepository {
     ]);
   }
 
-  rows(uploadId: string, changeTypes: string[] | undefined, skip: number, take: number) {
-    const where: Prisma.UploadRowWhereInput = { tenantId: this.tenantId, uploadId, ...(changeTypes ? { changeType: { in: changeTypes } } : {}) };
+  /** A review tab's rows: by change type, or by a flag in the stored row (parsed.data / parsed.change). */
+  rows(uploadId: string, filter: { changeTypes?: string[]; flag?: 'negativeStock' | 'cost' } | undefined, skip: number, take: number) {
+    const flag: Prisma.UploadRowWhereInput =
+      filter?.flag === 'negativeStock' ? { parsed: { path: ['data', 'negativeStockClamped'], equals: true } }
+      : filter?.flag === 'cost' ? { NOT: { parsed: { path: ['change', 'cost'], equals: Prisma.AnyNull } } }
+      : {};
+    const where: Prisma.UploadRowWhereInput = {
+      tenantId: this.tenantId, uploadId, ...(filter?.changeTypes ? { changeType: { in: filter.changeTypes } } : {}), ...flag,
+    };
     return Promise.all([
       this.tx.uploadRow.findMany({ where, orderBy: { rowNumber: 'asc' }, skip, take, select: { rowNumber: true, changeType: true, matchProductId: true, parsed: true } }),
       this.tx.uploadRow.count({ where }),

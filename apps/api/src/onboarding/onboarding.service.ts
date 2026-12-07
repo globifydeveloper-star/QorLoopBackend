@@ -15,7 +15,7 @@ export class OnboardingService {
     return this.auth.authenticated(ctx, { permission: 'settings.view' }, async (data, p) => {
       const facts = await data.onboarding.facts();
       const wizard = p.member.role === 'owner' || p.member.role === 'admin' ? onboardingProgress(facts) : emptyOnboardingProgress();
-      return { ...wizard, ...onboardingChecklist(await data.onboarding.checklistFacts(facts, p.user.id), p.member.role) };
+      return { ...wizard, ...onboardingChecklist(await data.onboarding.checklistFacts(facts), p.member.role) };
     });
   }
 

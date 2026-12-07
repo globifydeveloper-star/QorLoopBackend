@@ -13,7 +13,7 @@ const rounding = { type: 'string', enum: ['exact', '0.05', '0.25', '0.50'] };
 const settingsSchema = { type: 'object', properties: {
   profile: { type: 'object', properties: { name: { type: 'string' } } }, timeZone: { type: 'string', enum: ['Asia/Qatar'] }, currency: { type: 'string', enum: ['QAR'] },
   thresholds: { type: 'object', properties: { priceTolerance: { type: 'number' }, stockThreshold: { type: 'integer' }, staleHours: { type: 'integer' } } },
-  security: { type: 'object', properties: { mfaRequiredForAll: { type: 'boolean' }, analystCanExport: { type: 'boolean' } } },
+  security: { type: 'object', properties: { analystCanExport: { type: 'boolean' } } },
   pricing: { type: 'object', properties: {
     defaultRule: rule, rounding, perMarketplaceEnabled: { type: 'boolean' }, compareReferenceDefault: { type: 'string', enum: ['marketplace', 'erp'] },
     marketplaceRules: { type: 'array', items: { ...rule, properties: { ...rule.properties, marketplaceId: { type: 'string' }, rounding } } },
@@ -39,7 +39,7 @@ export class SettingsController {
   @Contract('Tenant profile, thresholds, security and pricing; Asia/Qatar and QAR are read-only; revision is required on PUT', undefined, settingsSchema)
   get(@Req() req: AppRequest) { return this.settings.get(context(req, this.config)); }
   @Put() @Access({ permission: 'settings.edit' })
-  @Contract('Update stored settings atomically; expectedRevision required, 409 on conflict; MFA policy is Owner only', dto.updateTenantSettings, settingsSchema)
+  @Contract('Update stored settings atomically; expectedRevision required, 409 on conflict', dto.updateTenantSettings, settingsSchema)
   put(@Req() req: AppRequest, @Body(new ZodPipe(dto.updateTenantSettings)) input: z.infer<typeof dto.updateTenantSettings>) {
     return this.settings.put(context(req, this.config), input);
   }

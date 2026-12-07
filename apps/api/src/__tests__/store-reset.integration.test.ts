@@ -40,7 +40,7 @@ async function seedStore(prisma: Prisma, slug: string) {
   const future = new Date(Date.now() + 86_400_000);
   const appliedAt = new Date(Date.now() - 3_600_000);
   await prisma.tenant.create({ data: { id, name: `Store ${slug}`, slug, hostname: `${slug}.localhost`, stores: { create: { name: `Store ${slug}` } }, settings: { create: {} } } });
-  const owner = await prisma.user.create({ data: { tenantId: id, email: `owner@${slug}.test`, name: 'Owner', passwordHash: 'hash', emailVerifiedAt: new Date(), mfaSecret: 'sealed-secret' } });
+  const owner = await prisma.user.create({ data: { tenantId: id, email: `owner@${slug}.test`, name: 'Owner', passwordHash: 'hash', emailVerifiedAt: new Date() } });
   const analyst = await prisma.user.create({ data: { tenantId: id, email: `analyst@${slug}.test`, name: 'Analyst', passwordHash: 'hash', emailVerifiedAt: new Date() } });
   await prisma.membership.createMany({ data: [{ tenantId: id, userId: owner.id, role: 'owner' }, { tenantId: id, userId: analyst.id, role: 'analyst' }] });
   await prisma.invitation.create({ data: { tenantId: id, email: `new@${slug}.test`, pendingEmail: `new@${slug}.test`, role: 'analyst', tokenHash: randomUUID(), invitedBy: owner.id, expiresAt: future } });
@@ -48,7 +48,6 @@ async function seedStore(prisma: Prisma, slug: string) {
   await prisma.session.create({ data: { tenantId: id, userId: owner.id, tokenHash: randomUUID(), csrfHash: 'csrf', assurance: 'full', expiresAt: future, deviceId: device.id } });
   await prisma.loginChallenge.create({ data: { tenantId: id, userId: analyst.id, purpose: 'login', method: 'email', challengeHash: randomUUID(), expiresAt: future } });
   await prisma.passwordReset.create({ data: { tenantId: id, userId: analyst.id, tokenHash: randomUUID(), expiresAt: future } });
-  await prisma.recoveryCode.create({ data: { tenantId: id, userId: owner.id, codeHash: 'code-hash' } });
   await prisma.pricingSettings.create({ data: { tenantId: id, rounding: '0.05' } });
   await prisma.emailOutbox.create({ data: { tenantId: id, dedupeKey: 'invitation:1', sealedMessage: 'sealed' } });
   await prisma.tenantMarketplace.create({ data: { tenantId: id, marketplaceId: 'talabat' } });
@@ -237,7 +236,7 @@ describe('store data reset on PGlite (ADR 018)', () => {
     for (const t of otherTables) expect([t, await rowsDigest(q, t)]).toEqual([t, globalBefore[t]]);
     expect(await rowsDigest(q, 'input_templates', 'tenant_id IS NULL')).toEqual(builtInBefore);
 
-    // Onboarding (D6): the Owner keeps MFA, so 25%; the data-driven steps are not done.
+    // Onboarding (D6): the Owner stays, so 25%; the data-driven steps are not done.
     const progress = await onboarding(fixture, a.id);
     const status = Object.fromEntries(progress.steps.map(s => [s.id, s.status]));
     expect(progress.percent).toBe(25);

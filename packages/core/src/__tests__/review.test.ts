@@ -95,6 +95,9 @@ describe('buildErpReview counts what the apply will change (ADR 017)', () => {
     const rows = [{ ...erp(2, '111', 1.234, 10), nameEn: 'One new', cost: 2 }];
     expect(buildErpReview(rows, 1, [], one, 'partial').summary).toMatchObject({ nameChanges: 1, costChanges: 0 });
     expect(buildErpReview(rows, 1, [], one, 'partial', { cost: 'Cost' }).summary.costChanges).toBe(1);
+    // the row carries the old and new cost, for the review's Cost changes list
+    expect(buildErpReview(rows, 1, [], one, 'partial', { cost: 'Cost' }).rows[0]!.cost).toEqual({ old: 1, new: 2 });
+    expect(buildErpReview(rows, 1, [], one, 'partial').rows[0]!.cost).toBeUndefined();
     // a mapped empty cell clears the cost (a change); an ignored cost leaves it alone (not a change)
     expect(buildErpReview([{ ...erp(2, '111', 1.234, 10), nameEn: 'One' }], 1, [], one, 'partial', { cost: 'Cost' }).summary.costChanges).toBe(1);
     expect(buildErpReview([{ ...erp(2, '111', 1.234, 10), nameEn: 'One', costIgnored: true }], 1, [], one, 'partial', { cost: 'Cost' }).summary.costChanges).toBe(0);

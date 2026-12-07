@@ -228,22 +228,6 @@ describe('account: sessions screen, password and email', () => {
     const back = await h.login(s, 'moved@example.test');
     expect((await h.request('GET', '/api/auth/me', s, back)).json().data.user.email).toBe('moved@example.test');
   });
-  it('removes the authenticator app only after a fresh code, and never while the store requires one', async () => {
-    const s = await store();
-    const user = await h.fixture.prisma.user.findFirstOrThrow({ where: { tenantId: s.id } });
-    expect((await h.request('DELETE', '/api/account/authenticator', s, s.owner)).statusCode).toBe(404);
-    await h.fixture.prisma.user.update({ where: { id: user.id }, data: { mfaSecret: 'sealed-app-secret' } });
-    await h.fixture.prisma.tenantSettings.update({ where: { tenantId: s.id }, data: { mfaRequiredForAll: true } });
-    expect((await h.request('DELETE', '/api/account/authenticator', s, s.owner)).statusCode).toBe(409);
-    await h.fixture.prisma.tenantSettings.update({ where: { tenantId: s.id }, data: { mfaRequiredForAll: false } });
-    await setSession(s.owner, { stepUpAt: minutesAgo(11) });
-    expect((await h.request('DELETE', '/api/account/authenticator', s, s.owner)).json().error.code).toBe('STEP_UP_REQUIRED');
-    await h.stepUp(s.owner);
-    expect((await h.request('POST', '/api/account/authenticator/recovery-codes', s, s.owner)).json().data.recoveryCodes).toHaveLength(10);
-    expect((await h.request('DELETE', '/api/account/authenticator', s, s.owner)).statusCode).toBe(200);
-    expect((await h.fixture.prisma.user.findUniqueOrThrow({ where: { id: user.id } })).mfaSecret).toBeNull();
-    expect(await h.fixture.prisma.recoveryCode.count({ where: { userId: user.id } })).toBe(0);
-  });
   it('writes last use at most every 5 minutes', async () => {
     const s = await store();
     const recent = minutesAgo(2), old = minutesAgo(6);

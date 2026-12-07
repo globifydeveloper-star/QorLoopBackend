@@ -11,7 +11,7 @@ function facts(over: Partial<ChecklistFacts> = {}, marketplaces: Partial<Checkli
     priceSource: { source: null, marketplaceId: null, confirmedAt: null },
     comparison: { doneAt: null, lastFailureAt: null },
     thresholds: { priceTolerance: 0, stockThreshold: 0, staleHours: 12 },
-    teamInvitationAt: null, viewerMfa: true, ...over,
+    teamInvitationAt: null, ...over,
   };
 }
 const status = (c: ReturnType<typeof onboardingChecklist>) => Object.fromEntries(c.checklist.map(i => [i.id, i.status]));
@@ -26,7 +26,7 @@ describe('onboarding checklist', () => {
     const c = onboardingChecklist(facts(), 'owner');
     expect(c.checklist.map(i => i.id)).toEqual([...CHECKLIST_IDS]);
     expect(status(c)).toEqual({ store_details: 'next', erp_upload: 'todo', marketplace_uploads: 'todo', price_source: 'todo', first_comparison: 'todo',
-      thresholds: 'defaults', authenticator_app: 'done', invite_team: 'todo' });
+      thresholds: 'defaults', invite_team: 'todo' });
     expect(c.essentials).toMatchObject({ complete: false, percent: 0 });
     expect(c.essentials.missing.map(m => m.id)).toEqual([...ESSENTIAL_IDS]);
     expect(c.checklist.filter(i => i.required).map(i => i.id)).toEqual([...ESSENTIAL_IDS]);
@@ -87,12 +87,12 @@ describe('onboarding checklist', () => {
     expect(c.checklist.find(i => i.id === 'price_source')!.detail.canAdoptFrom).toEqual(['talabat']);
   });
   it('shows customised thresholds and the optional items', () => {
-    const c = onboardingChecklist(facts({ thresholds: { priceTolerance: 0.25, stockThreshold: 0, staleHours: 12 }, teamInvitationAt: at, viewerMfa: false }), 'owner');
-    expect(status(c)).toMatchObject({ thresholds: 'customised', invite_team: 'done', authenticator_app: 'todo' });
+    const c = onboardingChecklist(facts({ thresholds: { priceTolerance: 0.25, stockThreshold: 0, staleHours: 12 }, teamInvitationAt: at }), 'owner');
+    expect(status(c)).toMatchObject({ thresholds: 'customised', invite_team: 'done' });
   });
   it('filters the checklist by role; every role gets the essentials', () => {
     const f = facts();
-    const roles = { owner: CHECKLIST_IDS.length, admin: CHECKLIST_IDS.length - 1, catalogue_manager: 2, analyst: 0 } as const;
+    const roles = { owner: CHECKLIST_IDS.length, admin: CHECKLIST_IDS.length, catalogue_manager: 2, analyst: 0 } as const;
     for (const [role, count] of Object.entries(roles) as [keyof typeof roles, number][]) {
       const c = onboardingChecklist(f, role);
       expect(c.checklist).toHaveLength(count);
@@ -101,6 +101,5 @@ describe('onboarding checklist', () => {
     expect(onboardingChecklist(f, 'catalogue_manager').checklist.map(i => [i.id, i.canAct])).toEqual([['erp_upload', true], ['marketplace_uploads', true]]);
     const admin = onboardingChecklist(f, 'admin').checklist;
     expect(admin.find(i => i.id === 'price_source')!.canAct).toBe(true);
-    expect(admin.some(i => i.id === 'authenticator_app')).toBe(false);
   });
 });

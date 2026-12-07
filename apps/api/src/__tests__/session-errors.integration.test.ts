@@ -36,16 +36,6 @@ describe('session status without extending idle expiry', () => {
       const r = await status(); expect(r.statusCode).toBe(401); expect(r.json().error.code).toBe('SESSION_EXPIRED');
     } finally { await h.fixture.prisma.session.update({ where: { id: s.id }, data: { createdAt: s.createdAt, lastSeenAt: new Date(), expiresAt: s.expiresAt } }); }
   });
-  it('reports the authenticator setup state and a precise 403 when the store requires an app the user lacks', async () => {
-    try {
-      await h.fixture.prisma.tenantSettings.update({ where: { tenantId: a.id }, data: { mfaRequiredForAll: true } });
-      const r = await status();
-      expect(r.json().data).toMatchObject({ state: 'authenticator_setup_required', nextAction: 'setup_authenticator' });
-      expect((await h.request('GET', '/api/auth/me', a, a.owner)).json().error.code).toBe('AUTHENTICATOR_SETUP_REQUIRED');
-      expect((await h.request('GET', '/api/account/sessions', a, a.owner)).statusCode).toBe(200);
-    } finally { await h.fixture.prisma.tenantSettings.update({ where: { tenantId: a.id }, data: { mfaRequiredForAll: false } }); }
-    expect((await status()).json().data).toMatchObject({ state: 'authenticated', securityValidUntil: expect.any(String), workValidUntil: expect.any(String) });
-  });
   it('does not accept a session issued to a different tenant', async () => {
     const b = await h.createOwner('session-other');
     expect((await h.request('GET', '/api/auth/session', b, a.owner)).json().error.code).toBe('UNAUTHENTICATED');

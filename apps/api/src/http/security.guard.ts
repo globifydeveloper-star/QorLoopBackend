@@ -12,7 +12,7 @@ import { CONFIG } from '../tokens.js';
  * stepUp: the action needs a fresh second factor inside the session (ADR 021). 'security' 10 minutes, 'work' 30
  * minutes, 'single' 10 minutes and consumed by the action itself (the guard only checks it).
  */
-type Policy = { public?: boolean; partial?: boolean; skipTenant?: boolean; permission?: Permission; stepUp?: StepUpWindow };
+type Policy = { public?: boolean; skipTenant?: boolean; permission?: Permission; stepUp?: StepUpWindow };
 export const Access = (policy: Policy) => SetMetadata('access', policy);
 export type AppRequest = FastifyRequest & { tenantId: string };
 
@@ -63,7 +63,7 @@ export class SecurityGuard implements CanActivate {
     req.tenantId = tenant.id;
     if (!policy.public) {
       await this.auth.authenticated(context(req, this.config), {
-        partial: policy.partial, permission: policy.permission, mutation: !['GET', 'HEAD', 'OPTIONS'].includes(req.method),
+        permission: policy.permission, mutation: !['GET', 'HEAD', 'OPTIONS'].includes(req.method),
         // A single-use step-up is consumed by the action's own transaction, not here.
         stepUp: policy.stepUp === 'single' ? 'security' : policy.stepUp,
       }, async () => true);

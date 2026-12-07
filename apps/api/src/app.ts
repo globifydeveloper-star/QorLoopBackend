@@ -194,9 +194,9 @@ export async function buildApp(config: Config, options: { database?: Database; c
   app.useGlobalFilters(new ErrorFilter(Boolean(config.SENTRY_DSN)));
   app.useGlobalInterceptors(new EnvelopeInterceptor());
   const spec = SwaggerModule.createDocument(app, new DocumentBuilder().setTitle('Qorloop API').setDescription(
-    'Invitation-only API. All mutations require a trusted Origin. Cookie-authenticated mutations also require X-CSRF-Token from the session response or the readable CSRF cookie. Host resolves the store; client tenant IDs are never accepted. Sign-in on a new device needs a second factor (emailed code, or the authenticator app when enrolled); sessions are bound to the device cookie, last 20 days at most and 7 days idle. Sensitive actions answer 403 STEP_UP_REQUIRED until POST /api/auth/step-up/verify (security window 10 minutes, work window 30 minutes).',
+    'Invitation-only API. All mutations require a trusted Origin. Cookie-authenticated mutations also require X-CSRF-Token from the session response or the readable CSRF cookie. Host resolves the store; client tenant IDs are never accepted. Sign-in on a new device needs a one-time code emailed to the user; sessions are bound to the device cookie, last 20 days at most and 7 days idle. Sensitive actions answer 403 STEP_UP_REQUIRED until POST /api/auth/step-up/verify (security window 10 minutes, work window 30 minutes).',
   ).setVersion('0.3.0').addCookieAuth(cookieName(config), { type: 'apiKey', in: 'cookie' }, 'cookie').build());
-  const publicPaths = new Set(['/api/auth/invitations/accept', '/api/auth/login', '/api/auth/otp/verify', '/api/auth/otp/recovery', '/api/auth/otp/resend',
+  const publicPaths = new Set(['/api/auth/invitations/accept', '/api/auth/login', '/api/auth/otp/verify', '/api/auth/otp/resend',
     '/api/auth/password/forgot', '/api/auth/password/reset', '/api/auth/email/confirm', '/health', '/health/ready']);
   for (const [path, item] of Object.entries(spec.paths)) {
     for (const [method, value] of Object.entries(item ?? {})) {

@@ -2,13 +2,13 @@
 
 Implementation date: 3 November 2026. See ADR 014 for decisions and historical limits. Validation and commit evidence are recorded separately in `docs/reports/2026-11-03-s1-s2-s3-implementation.md`.
 
-Use `http://qorloop-demo.localhost:4000` for the demo API and `http://qorloop-demo.localhost:3000` for its Origin. HOST resolves the tenant. Do not send a tenant ID. Mutations require trusted Origin and `X-CSRF-Token` with the session cookie. Do not paste passwords, authenticator codes, cookies or tokens into chat.
+Use `http://qorloop-demo.localhost:4000` for the demo API and `http://qorloop-demo.localhost:3000` for its Origin. HOST resolves the tenant. Do not send a tenant ID. Mutations require trusted Origin and `X-CSRF-Token` with the session cookie. Do not paste passwords, one-time codes, cookies or tokens into chat.
 
 ## S1: settings
 
 `GET /api/settings`: 200, requires `settings.view`.
 
-`PUT /api/settings`: 200, requires `settings.edit` (Owner/Admin), Origin and CSRF. Returns the same shape. MFA-policy changes are Owner only.
+`PUT /api/settings`: 200, requires `settings.edit` (Owner/Admin), Origin and CSRF. Returns the same shape.
 
 ```ts
 type Rule = { mode: "same" }
@@ -27,7 +27,7 @@ type SettingsResponse = {
       stockThreshold: number;           // integer 0..2147483647
       staleHours: number;               // integer 1..8760; existing default 12
     };
-    security: { mfaRequiredForAll: boolean; analystCanExport: boolean };
+    security: { analystCanExport: boolean };
     pricing: {
       defaultRule: Rule;
       rounding: Rounding;
@@ -50,7 +50,6 @@ type UpdateSettings = {
     staleHours?: number;
   };
   security?: {
-    mfaRequiredForAll?: boolean;         // Owner only, even if value is unchanged
     analystCanExport?: boolean;
   };
   pricing?: {
@@ -157,10 +156,10 @@ The API never returns raw `details`. Bulk history includes only the selected pro
 ```ts
 {
   data: {
-    state: "authenticated" | "authenticator_setup_required";
+    state: "authenticated";
     expiresAt: string;                  // the hard limit: 20 days from sign-in (12 hours on a shared computer)
     idleExpiresAt: string;              // earlier of 7 days idle and the hard limit
-    nextAction: "none" | "setup_authenticator";
+    nextAction: "none";
     securityValidUntil: string | null;  // step-up: security actions allowed until (10 minutes)
     workValidUntil: string | null;      // step-up: daily work actions allowed until (30 minutes)
   };
@@ -170,16 +169,14 @@ The API never returns raw `details`. Bulk history includes only the selected pro
 | HTTP/code or state | Frontend action |
 | --- | --- |
 | 200 `authenticated` | Continue; use `/api/auth/me` for profile/permissions. |
-| 200 `authenticator_setup_required` | The store requires an authenticator app the user has not set up: show `POST /api/account/authenticator/setup` and `/verify`. |
 | 401 `UNAUTHENTICATED` | Show sign-in. Cookie is missing, invalid/revoked, or membership is inactive. |
 | 401 `SESSION_EXPIRED` | Show sign-in. The session passed 7 days idle or its 20-day limit, or its device cookie is missing or no longer trusted. |
-| 403 `AUTHENTICATOR_SETUP_REQUIRED` on a protected API | Show authenticator setup. |
 | 403 `STEP_UP_REQUIRED` (`meta.window`: `security` or `work`) | Ask for a fresh code (`POST /api/auth/step-up/start`, then `/verify`) and retry the action. |
 | 403 `CSRF_REQUIRED` | Refresh session/CSRF state; do not blindly replay a mutation. |
 | 403 `FORBIDDEN` | Permission or Origin failure. |
 | 500 `INTERNAL_ERROR` | Show a server-error state and Request ID; preserve the distinction from sign-out. |
 
-Sign-in: `POST /api/auth/login` answers either a session (this user's trusted device) or `{ state: "otp_required" | "totp_required", challengeExpiresAt, resendAvailableAt, maskedEmail }` with a 10-minute challenge cookie. Then `POST /api/auth/otp/verify { code }` (or `/otp/recovery { code }` with a recovery code for authenticator users). Codes: 401 `OTP_INVALID` (`meta.attemptsLeft`), `OTP_LOCKED` (after five wrong codes), `CHALLENGE_EXPIRED` (enter the password again); 429 `OTP_SEND_LIMIT` (`meta.retryAfterSeconds`). `POST /api/auth/otp/resend` sends a new code. These forms return expected 401s and must not trigger a global session-expired flow. See ADR 021 for the account endpoints.
+Sign-in: `POST /api/auth/login` answers either a session (this user's trusted device) or `{ state: "otp_required", challengeExpiresAt, resendAvailableAt, maskedEmail }` with a 10-minute challenge cookie. Then `POST /api/auth/otp/verify { code }` with the emailed code. Codes: 401 `OTP_INVALID` (`meta.attemptsLeft`), `OTP_LOCKED` (after five wrong codes), `CHALLENGE_EXPIRED` (enter the password again); 429 `OTP_SEND_LIMIT` (`meta.retryAfterSeconds`). `POST /api/auth/otp/resend` sends a new code. These forms return expected 401s and must not trigger a global session-expired flow. See ADR 021 for the account endpoints.
 
 ## Error envelope and Request ID
 
@@ -263,7 +260,7 @@ Set-Location 'D:\Qorloop-backend'
 powershell.exe -NoProfile -ExecutionPolicy Bypass -File '.\scripts\dev\settings-activity-check.ps1'
 ```
 
-Enter email, password and authenticator code only into that local terminal. Password/code prompts are hidden. The script does not print cookies, CSRF tokens or authentication responses. It uses `-WebSession`, not a manually constructed Cookie header.
+Enter email, password and the emailed code only into that local terminal. Password/code prompts are hidden. The script does not print cookies, CSRF tokens or authentication responses. It uses `-WebSession`, not a manually constructed Cookie header.
 
 Expected: `Session: authenticated; next action: none`, settings with fixed Asia/Qatar and QAR, enabled marketplaces with upload ages, latest activity, price activity, and one product's history including `coverageNotice`. It logs its separate check session out afterwards.
 

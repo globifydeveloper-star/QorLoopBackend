@@ -110,3 +110,15 @@ No command prints a code, a token or a link, and there is no master code. `scrip
 - **Breaking for the frontend:** login now returns two shapes, the `mfa_*` states and `/api/auth/mfa/*` are gone, and the cookie names and step-up handling are new. **Merge only together with the matching frontend.**
 - **Deploy signs everyone out once** (the migration deletes all sessions). Owners who already use the app keep it and are asked for it on new devices.
 - **Production `.env` needs** `SMTP_USER` and `SMTP_PASSWORD` and a real `SMTP_HOST`, or the API and worker refuse to start.
+
+## Addendum, 7 December 2026: authenticator app removed
+
+The optional authenticator app (TOTP), its recovery codes and the "require an authenticator app for everyone" setting are removed. The emailed one-time code is now the only second factor, for sign-in on a new device and for every step-up.
+
+- Gone from the API: `POST /api/account/authenticator/setup`, `/verify`, `/recovery-codes`, `DELETE /api/account/authenticator`, `POST /api/auth/otp/recovery`, the `totp_required` and `authenticator_setup_required` states, `nextAction: "setup_authenticator"`, 403 `AUTHENTICATOR_SETUP_REQUIRED`, `mfaEnabled` on `/api/auth/me` and team members, `security.mfaRequiredForAll` in settings and the `authenticator_app` checklist item.
+- `POST /api/auth/step-up/verify` takes `{ code }` only; `step-up/start` always answers `method: "email"`.
+- Migration `202612070001_remove_authenticator_app` drops `users.mfa_secret`, `pending_mfa_secret`, `pending_mfa_expires_at`, `last_totp_step`, the `recovery_codes` table and `tenant_settings.mfa_required_for_all`, deletes open `totp` challenges and narrows `login_challenges.method` to `email | link`. It is not reversible: enrolled secrets are deleted.
+- Users who had the app get an emailed code on their next new-device sign-in; their trusted devices and sessions are kept.
+- The "Compromised mailbox" row above now applies to every user: the password is still needed, but there is no stronger factor to fall back on.
+- Older audit entries (`auth.mfa_*`, `auth.recovery_*`, `settings.changed` of `mfaRequiredForAll`) keep their labels in Activity.
+- **Breaking for the frontend:** merge only together with the matching frontend.

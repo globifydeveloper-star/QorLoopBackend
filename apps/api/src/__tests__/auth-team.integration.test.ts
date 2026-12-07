@@ -1,5 +1,4 @@
 import { afterAll, beforeAll, describe, expect, it, jest } from '@jest/globals';
-import { generate } from 'otplib';
 import type { HTTPMethods } from 'fastify';
 import { buildApp } from '../app.js';
 import { AuthService } from '../auth/auth.service.js';
@@ -126,9 +125,10 @@ describe('Foundation and tenant routing', () => {
     const user = await fixture.prisma.user.findFirstOrThrow({ where: { tenantId: a.id, email: 'owner@example.test' } });
     await expect(fixture.prisma.membership.create({ data: { tenantId: b.id, userId: user.id, role: 'analyst' } })).rejects.toThrow();
   });
-  it('publishes the new sign-in contracts without a signup path or the removed MFA routes', async () => {
+  it('publishes the email-code sign-in contracts without a signup path or the removed authenticator routes', async () => {
     for (const path of ['/api/auth/otp/verify', '/api/auth/otp/resend', '/api/auth/step-up/verify', '/api/account/sessions', '/api/team/members/{id}/role']) expect(api.spec.paths[path]).toBeDefined();
-    for (const path of ['/api/auth/mfa/setup', '/api/auth/mfa/verify', '/api/auth/mfa/recovery']) expect(api.spec.paths[path]).toBeUndefined();
+    for (const path of ['/api/auth/mfa/setup', '/api/auth/mfa/verify', '/api/auth/mfa/recovery', '/api/auth/otp/recovery',
+      '/api/account/authenticator', '/api/account/authenticator/setup', '/api/account/authenticator/verify', '/api/account/authenticator/recovery-codes']) expect(api.spec.paths[path]).toBeUndefined();
     expect(Object.keys(api.spec.paths).some(path => /signup|sign-up|provision/.test(path))).toBe(false);
     expect((await api.server.inject('/docs/openapi.json')).statusCode).toBe(200);
   });
@@ -139,12 +139,11 @@ describe('Invitation-only accounts, devices and second factors', () => {
     const users = await fixture.prisma.user.findMany();
     for (const user of users) {
       expect(user.passwordHash).toMatch(/^\$argon2id\$/);
-      expect(user.mfaSecret).toBeNull();
       expect(user.emailVerifiedAt).toBeInstanceOf(Date);
     }
     const me = await request('GET', '/api/auth/me', a, a.owner);
     expect(me.statusCode).toBe(200);
-    expect(me.json().data).toMatchObject({ mfaEnabled: false });
+    expect(me.json().data).not.toHaveProperty('mfaEnabled');
     expect(me.body).not.toMatch(/passwordHash|mfaSecret|tokenHash/);
     const session = await fixture.prisma.session.findUniqueOrThrow({ where: { tokenHash: digest(sessionToken(a.owner)) }, include: { device: true } });
     expect(session.device!.tokenHash).toBe(digest(a.owner.device!));
@@ -219,48 +218,6 @@ describe('Invitation-only accounts, devices and second factors', () => {
     const swapped = { cookie: 'qorloop=' + sessionToken(a.owner) + '; qorloop.device=' + member.session.device, csrf: a.owner.csrf };
     expect((await request('GET', '/api/auth/me', a, swapped)).statusCode).toBe(401);
     expect((await request('GET', '/api/auth/me', a, a.owner)).statusCode).toBe(200);
-  });
-  it('uses the authenticator app instead of the email code once enrolled, and consumes recovery codes once', async () => {
-    const member = await acceptMember(b, 'admin');
-    const setup = await request('POST', '/api/account/authenticator/setup', b, member.session, { password });
-    expect(setup.statusCode).toBe(200);
-    const secret = new URL(setup.json().data.totpUri).searchParams.get('secret')!;
-    const enrolled = await request('POST', '/api/account/authenticator/verify', b, member.session, { code: await generate({ secret }) });
-    expect(enrolled.statusCode).toBe(200);
-    const recoveryCodes = enrolled.json().data.recoveryCodes as string[];
-    expect(recoveryCodes).toHaveLength(10);
-    const user = await fixture.prisma.user.findFirstOrThrow({ where: { tenantId: b.id, email: member.email } });
-    expect(user.mfaSecret).toMatch(/^Fe26/);
-
-    const mailsBefore = await fixture.prisma.emailOutbox.count({ where: { tenantId: b.id, dedupeKey: { startsWith: 'otp:' } } });
-    const first = await request('POST', '/api/auth/login', b, undefined, { email: member.email, password });
-    expect(first.json().data).toMatchObject({ state: 'totp_required', maskedEmail: null, resendAvailableAt: null });
-    expect(await fixture.prisma.emailOutbox.count({ where: { tenantId: b.id, dedupeKey: { startsWith: 'otp:' } } })).toBe(mailsBefore);
-    const challenge = { cookie: 'qorloop.challenge=' + challengeCookie(first)!.value, csrf: '' };
-    expect((await request('POST', '/api/auth/otp/resend', b, challenge)).json().error.code).toBe('CHALLENGE_EXPIRED');
-    await fixture.prisma.user.update({ where: { id: user.id }, data: { lastTotpStep: Math.floor(Date.now() / 30_000) - 2 } });
-    const viaApp = await request('POST', '/api/auth/otp/verify', b, challenge, { code: await generate({ secret }) });
-    expect(viaApp.statusCode).toBe(200);
-
-    const second = await request('POST', '/api/auth/login', b, undefined, { email: member.email, password });
-    const recovery = { cookie: 'qorloop.challenge=' + challengeCookie(second)!.value, csrf: '' };
-    expect((await request('POST', '/api/auth/otp/recovery', b, recovery, { code: recoveryCodes[0] })).statusCode).toBe(200);
-    const third = await request('POST', '/api/auth/login', b, undefined, { email: member.email, password });
-    const again = { cookie: 'qorloop.challenge=' + challengeCookie(third)!.value, csrf: '' };
-    expect((await request('POST', '/api/auth/otp/recovery', b, again, { code: recoveryCodes[0] })).json().error.code).toBe('OTP_INVALID');
-    expect((await request('POST', '/api/auth/otp/recovery', b, again, { code: recoveryCodes[1] })).statusCode).toBe(200);
-  });
-  it('honors a store rule requiring an authenticator app', async () => {
-    const member = await acceptMember(b, 'analyst');
-    await fixture.prisma.tenantSettings.update({ where: { tenantId: b.id }, data: { mfaRequiredForAll: true } });
-    try {
-      const blocked = await request('GET', '/api/auth/me', b, member.session);
-      expect(blocked.statusCode).toBe(403);
-      expect(blocked.json().error.code).toBe('AUTHENTICATOR_SETUP_REQUIRED');
-      expect((await request('POST', '/api/account/authenticator/setup', b, member.session, { password })).statusCode).toBe(200);
-      const signIn = await request('POST', '/api/auth/login', b, { cookie: 'qorloop.device=' + member.session.device, csrf: '' }, { email: member.email, password });
-      expect(signIn.json().data.state).toBe('authenticator_setup_required');
-    } finally { await fixture.prisma.tenantSettings.update({ where: { tenantId: b.id }, data: { mfaRequiredForAll: false } }); }
   });
 });
 

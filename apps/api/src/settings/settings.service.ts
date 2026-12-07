@@ -1,5 +1,5 @@
 import { createHash } from 'node:crypto';
-import { ConflictException, ForbiddenException, Inject, Injectable } from '@nestjs/common';
+import { ConflictException, Inject, Injectable } from '@nestjs/common';
 import type { z } from 'zod';
 import type { updateMarketplaces, updateTenantSettings } from '../../../../packages/shared/src/contracts.js';
 import type { TenantData } from '../../../../packages/db/src/database.js';
@@ -17,7 +17,7 @@ async function view(data: TenantData) {
   const values = {
     profile: { name: tenant.name }, timeZone: 'Asia/Qatar' as const, currency: 'QAR' as const,
     thresholds: { priceTolerance: s?.priceTolerance.toNumber() ?? 0, stockThreshold: s?.stockThreshold ?? 0, staleHours: s?.staleHours ?? 12 },
-    security: { mfaRequiredForAll: s?.mfaRequiredForAll ?? false, analystCanExport: s?.analystCanExport ?? true },
+    security: { analystCanExport: s?.analystCanExport ?? true },
     pricing: settingsView(pricing),
   };
   const revision = createHash('sha256').update(JSON.stringify([tenant.updatedAt, values])).digest('hex');
@@ -33,9 +33,6 @@ export class SettingsService {
     // Security settings need the 10-minute window, store-wide pricing the 30-minute one; the profile and thresholds none.
     const stepUp = input.security ? 'security' as const : input.pricing ? 'work' as const : undefined;
     const { result, recompute } = await this.auth.authenticated(ctx, { permission: 'settings.edit', mutation: true, stepUp }, async (data, p) => {
-      if (input.security?.mfaRequiredForAll !== undefined && p.member.role !== 'owner') throw new ForbiddenException('Only Owners can change MFA policy');
-      // Requiring the authenticator app for everyone would lock out an Owner who has none: set up your own app first.
-      if (input.security?.mfaRequiredForAll === true && !p.user.mfaSecret) throw new ConflictException('Set up your own authenticator app before requiring one for everyone');
       const before = await view(data);
       if (before.revision !== input.expectedRevision) throw new ConflictException('Settings changed; reload them and try again');
       let changed = false, recompute = false;

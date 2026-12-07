@@ -60,7 +60,7 @@ export class Database {
   /** `timeout` (ms) is for the few bulk jobs that must stay one transaction, such as an upload apply; requests keep 20 s. */
   async run<T>(tenantId: string, action: (data: TenantData) => Promise<T>, { timeout = 20000 }: { timeout?: number } = {}): Promise<T> {
     return this.client.$transaction(async tx => {
-      // A tenant row lock serializes invitation consumption, MFA/recovery replay,
+      // A tenant row lock serializes invitation consumption, one-time code checks,
       // membership changes and last-Owner checks, including across API replicas.
       // NO KEY UPDATE, not UPDATE (ADR 012): it still conflicts with itself, FOR SHARE, FOR UPDATE and any UPDATE or
       // DELETE of the tenant row, but not with the FOR KEY SHARE that every foreign-key insert (recon rows, products,
@@ -198,7 +198,7 @@ export class TenantData {
   createUser(data: Omit<Prisma.UserUncheckedCreateInput, 'tenantId'>) {
     return this.tx.user.create({ data: { ...data, tenantId: this.tenantId } });
   }
-  updateUser(id: string, data: Pick<Prisma.UserUpdateManyMutationInput, 'passwordHash' | 'mfaSecret' | 'pendingMfaSecret' | 'pendingMfaExpiresAt' | 'lastTotpStep' | 'email' | 'name'>) {
+  updateUser(id: string, data: Pick<Prisma.UserUpdateManyMutationInput, 'passwordHash' | 'email' | 'name'>) {
     return this.tx.user.updateMany({ where: { tenantId: this.tenantId, id }, data });
   }
   membership(userId: string) { return this.tx.membership.findFirst({ where: { tenantId: this.tenantId, userId } }); }
@@ -206,7 +206,7 @@ export class TenantData {
   members() {
     return this.tx.membership.findMany({
       where: { tenantId: this.tenantId, active: true }, orderBy: { createdAt: 'asc' },
-      select: { id: true, role: true, active: true, createdAt: true, user: { select: { id: true, name: true, email: true, mfaSecret: true } } },
+      select: { id: true, role: true, active: true, createdAt: true, user: { select: { id: true, name: true, email: true } } },
     });
   }
   ownerCount() { return this.tx.membership.count({ where: { tenantId: this.tenantId, role: 'owner', active: true } }); }
@@ -283,13 +283,6 @@ export class TenantData {
   createReset(data: Omit<Prisma.PasswordResetUncheckedCreateInput, 'tenantId'>) { return this.tx.passwordReset.create({ data: { ...data, tenantId: this.tenantId } }); }
   resetByHash(tokenHash: string) { return this.tx.passwordReset.findFirst({ where: { tenantId: this.tenantId, tokenHash } }); }
   invalidateResets(userId: string) { return this.tx.passwordReset.updateMany({ where: { tenantId: this.tenantId, userId, usedAt: null }, data: { usedAt: new Date() } }); }
-  async replaceRecoveryCodes(userId: string, hashes: string[]) {
-    await this.tx.recoveryCode.deleteMany({ where: { tenantId: this.tenantId, userId } });
-    await this.tx.recoveryCode.createMany({ data: hashes.map(codeHash => ({ tenantId: this.tenantId, userId, codeHash })) });
-  }
-  consumeRecovery(userId: string, codeHash: string) {
-    return this.tx.recoveryCode.updateMany({ where: { tenantId: this.tenantId, userId, codeHash, usedAt: null }, data: { usedAt: new Date() } });
-  }
   event(action: string, actorId: string | null, entityId: string | null, requestId?: string, details?: Prisma.InputJsonObject) {
     return this.tx.auditEvent.create({ data: { tenantId: this.tenantId, action, actorId, entityId, requestId, details } });
   }

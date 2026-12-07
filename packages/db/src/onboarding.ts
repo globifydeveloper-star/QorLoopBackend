@@ -14,8 +14,8 @@ export class OnboardingRepository {
   async facts(): Promise<OnboardingFacts> {
     const tenantId = this.tenantId;
     const [owner, erp, marketplaceUploads, comparison, invitation, pricing, marketplaceRule, generated] = await Promise.all([
-      // Since ADR 021 every sign-in on a new device needs a second factor (an emailed code, or the authenticator app),
-      // so an active Owner has secured the account; the app itself is optional.
+      // Since ADR 021 every sign-in on a new device needs a one-time code emailed to the user, so an active Owner has
+      // secured the account.
       this.tx.membership.findFirst({ where: { tenantId, role: 'owner', active: true }, select: { id: true } }),
       // Ordered, so doneAt is the earliest retained evidence and stable between calls (plan finding B6).
       this.tx.upload.findFirst({ where: { tenantId, source: 'erp', status: 'applied', appliedAt: { not: null } }, select: { appliedAt: true }, orderBy: { appliedAt: 'asc' } }),
@@ -68,21 +68,20 @@ export class OnboardingRepository {
   /**
    * The checklist's further evidence, on top of `facts()`: switches, the newest unfinished upload per source, the
    * price-source choice, a recon failure newer than the last computation (only while no comparison exists, so the audit
-   * read stays within a new store's short history), thresholds and the viewer's own authenticator app.
+   * read stays within a new store's short history) and thresholds.
    */
-  async checklistFacts(base: OnboardingFacts, viewerId: string): Promise<ChecklistFacts> {
+  async checklistFacts(base: OnboardingFacts): Promise<ChecklistFacts> {
     const tenantId = this.tenantId;
     const newestUnfinished = async (source: string): Promise<PendingUpload | null> => {
       const row = await this.tx.upload.findFirst({ where: { tenantId, source, status: { not: 'discarded' } }, orderBy: { createdAt: 'desc' }, select: { id: true, status: true, updatedAt: true } });
       return row && UNFINISHED.includes(row.status) ? { id: row.id, status: row.status, updatedAt: row.updatedAt.toISOString() } : null;
     };
-    const [switches, pending, priceSource, lastComputed, settings, viewer] = await Promise.all([
+    const [switches, pending, priceSource, lastComputed, settings] = await Promise.all([
       this.tx.tenantMarketplace.findMany({ where: { tenantId }, select: { marketplaceId: true, enabled: true } }),
       Promise.all(['erp', ...MARKETPLACES].map(newestUnfinished)),
       this.tx.pricingSettings.findUnique({ where: { tenantId }, select: { priceSource: true, priceSourceMarketplaceId: true, priceSourceConfirmedAt: true } }),
       this.tx.reconSummary.aggregate({ where: { tenantId }, _max: { computedAt: true } }),
       this.tx.tenantSettings.findUnique({ where: { tenantId }, select: { priceTolerance: true, stockThreshold: true, staleHours: true } }),
-      this.tx.user.findFirst({ where: { tenantId, id: viewerId, mfaSecret: { not: null } }, select: { id: true } }),
     ]);
     const failure = base.comparison.done ? null : await this.tx.auditEvent.findFirst({
       where: { tenantId, action: 'recon.failed', ...(lastComputed._max.computedAt ? { createdAt: { gt: lastComputed._max.computedAt } } : {}) },
@@ -103,7 +102,6 @@ export class OnboardingRepository {
       comparison: { doneAt: base.comparison.doneAt, lastFailureAt: failure?.createdAt.toISOString() ?? null },
       thresholds: { priceTolerance: settings?.priceTolerance.toNumber() ?? 0, stockThreshold: settings?.stockThreshold ?? 0, staleHours: settings?.staleHours ?? 12 },
       teamInvitationAt: base.teamInvitation.doneAt,
-      viewerMfa: viewer !== null,
     };
   }
 }

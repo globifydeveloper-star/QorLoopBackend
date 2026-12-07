@@ -1,5 +1,5 @@
 #!/usr/bin/env node
-// Removes ALL business data of ONE store (ADR 018) and keeps the store, its users, roles, invitations, sessions, MFA data,
+// Removes ALL business data of ONE store (ADR 018) and keeps the store, its users, roles, invitations, sessions, trusted devices,
 // tenant and pricing settings, saved file mapping layouts and security/team/settings audit events. Other stores in the
 // same database are never touched. Development only; you run it, from the repository:
 //   node scripts/dev/reset-store-data.mjs --tenant <slug>                       DRY RUN (default): counts only, no change
