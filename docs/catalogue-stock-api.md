@@ -103,6 +103,8 @@ Returns `{ data: { count: number } }`, the dashboard badge "N stock conflicts". 
 
 When an ERP row has a stock below 0 (the ERP sold more than it had), the product is still stored with `erpStock: 0`. Recon, availability, the catalogue stock and the generated files don't change. The ERP's own value is kept in `products.erp_negative_stock` (migration `202612100001_erp_negative_stock`). Every ERP apply that maps the stock column sets or clears it. A product counts while its latest ERP stock was below 0, it is in the latest ERP file and it is not blocked. Products last applied before the migration show up after their next ERP upload.
 
+`GET /api/products` items and `GET /api/products/:id` also have `erpNegativeStock: number | null` beside `erpStock`. Show it in the ERP stock column (e.g. −256) when it is not null; `erpStock` stays 0 for availability and the files.
+
 ### GET /api/catalogue/stock/negative?page&pageSize
 
 `products.view`. `pageSize` is 1-200 (default 50).

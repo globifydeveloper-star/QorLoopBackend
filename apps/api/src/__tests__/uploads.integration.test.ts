@@ -871,6 +871,9 @@ describe('confirm and apply', () => {
     // The dashboard's negative inventory (migration 202612100001): the ERP's own value is kept beside erpStock 0.
     expect((await product(s, '6291069207200')).erpNegativeStock).toBe(-2);
     expect((await product(s, '6291069207224')).erpNegativeStock).toBeNull();
+    // the catalogue shows it in the ERP stock column (product detail and list)
+    const detail = (await h.request('GET', `/api/products/${(await product(s, '6291069207200')).id}`, s, m)).json().data;
+    expect([detail.erpStock, detail.erpNegativeStock]).toEqual([0, -2]);
     expect((await h.request('GET', '/api/recon/summary', s, m)).json().data.negativeStock).toBe(2);
     expect((await h.request('GET', '/api/catalogue/stock/negative/count', s, m)).json().data).toEqual({ count: 2 });
     const list = (await h.request('GET', '/api/catalogue/stock/negative', s, m)).json().data;

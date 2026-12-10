@@ -164,6 +164,26 @@ describe('GET /api/products with marketplaceId', () => {
     expect(absent.counts.all).toBe(1);
   });
 
+  it('not_listed is the Dashboard\'s "Missing products": only the recon not_listed rows, not every product missing from the file', async () => {
+    // Store B: one product that should be listed (recon not_listed) and one that need not be (gone from the ERP file: in sync).
+    await product(b, 'bMissing', 'B2 Should Be Listed');
+    await recon(b, 'bMissing', { status: 'not_listed', actualPrice: null, actualAvailable: null });
+    await product(b, 'bOffErp', 'B3 Not In ERP File');
+    await recon(b, 'bOffErp', { status: 'in_sync', actualPrice: null, actualAvailable: null });
+    const added = [ids.bMissing!, ids.bOffErp!];
+    try {
+      expect(keysOf((await ok('?marketplaceId=talabat&marketplaceStatus=not_in_file', b)).items)).toEqual(['bMissing', 'bOffErp']);
+      const missing = await ok('?marketplaceId=talabat&marketplaceStatus=not_listed', b);
+      expect(keysOf(missing.items)).toEqual(['bMissing']);
+      expect(missing.counts.all).toBe(1);
+      expect(keysOf((await ok('?marketplaceId=talabat&marketplaceStatus=not_listed')).items)).toEqual(['absent']);
+    } finally {
+      // Store B keeps exactly one product for the tests below.
+      await h.fixture.prisma.reconRow.deleteMany({ where: { productId: { in: added } } });
+      await h.fixture.prisma.product.deleteMany({ where: { id: { in: added } } });
+    }
+  });
+
   it('the filter combines with the tab and the search', async () => {
     expect(keysOf((await ok('?marketplaceId=talabat&marketplaceStatus=mismatch&q=price')).items)).toEqual(['price']);
     expect((await ok('?marketplaceId=talabat&marketplaceStatus=mismatch&tab=new')).items).toHaveLength(0);
@@ -196,7 +216,7 @@ describe('GET /api/products with marketplaceId', () => {
     const d = await ok('?marketplaceId=snoonu');
     expect(d.items).toHaveLength(9);
     expect(d.items.every(i => i.marketplace!.inFile === false && i.marketplace!.comparison === 'not_applicable' && i.marketplace!.price === null)).toBe(true);
-    for (const status of ['in_sync', 'mismatch', 'not_in_file']) {
+    for (const status of ['in_sync', 'mismatch', 'not_in_file', 'not_listed']) {
       const f = await ok(`?marketplaceId=snoonu&marketplaceStatus=${status}`);
       expect([status, f.items.length, f.counts.all]).toEqual([status, 0, 0]);
     }

@@ -34,7 +34,8 @@ function baseItem(p: ProductRow, showCost: boolean) {
     id: p.id, barcode: p.barcode, sku: p.sku, nameEn: p.nameEn, nameAr: p.nameAr, brand: p.brand, erpCategory: p.erpCategory,
     categoryId: p.categoryId, subcategoryId: p.subcategoryId, erpPrice: p.erpPrice.toNumber(),
     ...(showCost ? { costPrice: p.costPrice?.toNumber() ?? null } : {}),
-    erpStock: p.erpStock, status: p.status, inLatestErpFile: p.inLatestErpFile,
+    // erpStock is 0 when the ERP reported below 0; erpNegativeStock is then what it reported (migration 202612100001)
+    erpStock: p.erpStock, erpNegativeStock: p.erpNegativeStock, status: p.status, inLatestErpFile: p.inLatestErpFile,
     // separate from status (migration 202611170001); names stay clear of the Marketplace values "blocked" state
     isBlocked: p.blockedAt !== null, blockedAt: p.blockedAt, blockedReason: p.blockedReason,
     updatedAt: p.updatedAt,

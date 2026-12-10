@@ -11,8 +11,12 @@ import type { ReconReference, ReconStatus, StockIssue } from '../recon/status.js
 export const MARKETPLACE_COMPARISONS = ['in_sync', 'mismatch', 'not_in_file', 'not_applicable'] as const;
 export type MarketplaceComparison = (typeof MARKETPLACE_COMPARISONS)[number];
 
-/** The list filter: every comparison except not_applicable. */
-export const MARKETPLACE_STATUS_FILTERS = ['mismatch', 'in_sync', 'not_in_file'] as const;
+/**
+ * The list filter: every comparison except not_applicable, plus `not_listed`: the products the Dashboard counts as
+ * missing (stored recon status not_listed: not in the file although active, ERP-active and in the latest ERP file), a
+ * subset of not_in_file.
+ */
+export const MARKETPLACE_STATUS_FILTERS = ['mismatch', 'in_sync', 'not_in_file', 'not_listed'] as const;
 export type MarketplaceStatusFilter = (typeof MARKETPLACE_STATUS_FILTERS)[number];
 
 /**

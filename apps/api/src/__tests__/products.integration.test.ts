@@ -68,10 +68,10 @@ describe('product list', () => {
     expect(d.nextCursor).toBeNull();
     expect(d.items).toHaveLength(5);
     const milk = d.items.find((i: { barcode: string }) => i.barcode === '6281000000011');
-    expect(Object.keys(milk).sort()).toEqual(['barcode', 'brand', 'categoryId', 'costPrice', 'erpCategory', 'erpPrice', 'erpStock', 'id', 'inLatestErpFile',
+    expect(Object.keys(milk).sort()).toEqual(['barcode', 'brand', 'categoryId', 'costPrice', 'erpCategory', 'erpPrice', 'erpStock', 'erpNegativeStock', 'id', 'inLatestErpFile',
       'marketplacePrice', 'nameAr', 'nameEn', 'normalPrice', 'offer', 'sku', 'status', 'subcategoryId', 'updatedAt', 'catalogueStock', 'catalogueStockSource', 'stockConflict',
       'isBlocked', 'blockedAt', 'blockedReason'].sort());
-    expect(milk).toMatchObject({ sku: 'SKU-1', erpPrice: 2.5, costPrice: 1.2, erpStock: 4, status: 'active', inLatestErpFile: true, categoryId: dairy, subcategoryId: milkSub });
+    expect(milk).toMatchObject({ sku: 'SKU-1', erpPrice: 2.5, costPrice: 1.2, erpStock: 4, erpNegativeStock: null, status: 'active', inLatestErpFile: true, categoryId: dairy, subcategoryId: milkSub });
     expect(r.body).not.toMatch(/imageKey|secret-key|storage/i);
   });
   it('shows cost only to roles that may change prices', async () => {
