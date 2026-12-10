@@ -353,6 +353,8 @@ model Product {
   erpPrice          Decimal           @map("erp_price") @db.Decimal(12, 3)
   costPrice         Decimal?          @map("cost_price") @db.Decimal(12, 3)
   erpStock          Int               @default(0) @map("erp_stock")
+  /// The ERP's stock when it was below 0 (erpStock then holds 0); null otherwise. CHECK < 0 and a partial index: 202612100001_erp_negative_stock.
+  erpNegativeStock  Int?              @map("erp_negative_stock")
   erpActive         Boolean           @default(true) @map("erp_active")
   inLatestErpFile   Boolean           @default(true) @map("in_latest_erp_file")
   // owned by Qorloop (never overwritten by an upload)

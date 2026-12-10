@@ -17,6 +17,7 @@ const summary = {
   type: 'object', properties: {
     reference, computedAt: { type: ['string', 'null'], format: 'date-time', description: 'When the summaries were last recomputed' },
     stockConflicts: { type: 'integer', description: 'Open stock conflicts (the dashboard badge "N stock conflicts")' },
+    negativeStock: { type: 'integer', description: 'Products whose latest ERP stock was below 0 (the dashboard negative inventory card; the list is GET /api/catalogue/stock/negative)' },
     marketplaces: {
       type: 'array', items: {
         type: 'object', properties: {

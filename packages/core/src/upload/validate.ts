@@ -28,7 +28,12 @@ export interface ErpRow {
   costIgnored?: true;
   /** the Stock cell was negative (the ERP sold more than it had); stored as 0 and the row stays valid */
   negativeStockClamped?: true;
+  /** with negativeStockClamped: the ERP's own value (a whole number below 0), kept on the product as erpNegativeStock */
+  negativeStock?: number;
 }
+
+/** The smallest int column value; a lower ERP stock is kept as this. */
+const INT_MIN = -2_147_483_648;
 
 export interface MarketplaceRow {
   rowNumber: number;
@@ -95,7 +100,8 @@ export function mapRows(source: string, rows: SheetRow[], fields: Record<string,
       const costCell = fields.cost ? r[fields.cost] : undefined;
       const cost = toNum(costCell);
       const costIgnored = str(costCell) !== '' && (cost === null || cost < 0);
-      // A negative stock means none on hand, so it is stored as 0 and counted rather than rejecting the row.
+      // A negative stock means none on hand, so it is stored as 0 and counted rather than rejecting the row; the ERP's own
+      // value is kept beside it (negativeStock) for the dashboard's negative inventory. Below 0 but above -1 counts as -1.
       const negativeStock = stock < 0;
       erpRows.push({
         rowNumber,
@@ -110,7 +116,7 @@ export function mapRows(source: string, rows: SheetRow[], fields: Record<string,
         stock: negativeStock ? 0 : Math.floor(stock),
         active: fields.active ? toBool(r[fields.active]) ?? true : true,
         ...(costIgnored ? { costIgnored: true as const } : {}),
-        ...(negativeStock ? { negativeStockClamped: true as const } : {}),
+        ...(negativeStock ? { negativeStockClamped: true as const, negativeStock: Math.max(INT_MIN, Math.floor(stock)) } : {}),
       });
       return;
     }

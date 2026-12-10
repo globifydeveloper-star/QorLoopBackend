@@ -53,6 +53,14 @@ const conflictRow = {
     updatedAt: { type: 'string', format: 'date-time' },
   },
 };
+const negativeStockRow = {
+  type: 'object', properties: {
+    productId: { type: 'string', format: 'uuid' }, barcode: { type: 'string' }, sku: { type: ['string', 'null'] },
+    nameEn: { type: 'string' }, nameAr: { type: ['string', 'null'] }, status: { type: 'string' },
+    erpNegativeStock: { type: 'integer', description: 'The stock the ERP reported, below 0 (erpStock holds 0)' },
+    ...stockViewSchema.properties, updatedAt: { type: 'string', format: 'date-time' },
+  },
+};
 
 const productStockSchema = {
   type: 'object', properties: {
@@ -119,6 +127,19 @@ export class CatalogueStockController {
   @Get('catalogue/stock/conflicts/count') @Access({ permission: 'products.view' })
   @Contract('The number of open stock conflicts (the dashboard badge)', undefined, { type: 'object', properties: { count } })
   conflictCount(@Req() req: AppRequest) { return this.stock.conflictCount(context(req, this.config)); }
+
+  @Get('catalogue/stock/negative') @Access({ permission: 'products.view' })
+  @ApiQuery({ name: 'page', required: false }) @ApiQuery({ name: 'pageSize', required: false, description: '1-200, default 50' })
+  @Contract('Negative inventory: products whose latest ERP stock was below 0 (stored as ERP stock 0), furthest below 0 first; blocked products and products missing from the latest ERP file are left out', undefined, {
+    type: 'object', properties: { page: count, pageSize: count, total: count, rows: { type: 'array', items: negativeStockRow } },
+  })
+  negativeStock(@Req() req: AppRequest, @Query(new ZodPipe(dto.negativeStockQuery)) query: z.infer<typeof dto.negativeStockQuery>) {
+    return this.stock.negativeStock(context(req, this.config), query);
+  }
+
+  @Get('catalogue/stock/negative/count') @Access({ permission: 'products.view' })
+  @Contract('The number of products with negative ERP stock (the dashboard card)', undefined, { type: 'object', properties: { count } })
+  negativeStockCount(@Req() req: AppRequest) { return this.stock.negativeStockCount(context(req, this.config)); }
 
   @Get('products/:id/stock') @Access({ permission: 'products.view' })
   @Contract('A product\'s catalogue stock next to its ERP stock, the owner edit (who, when, why) and any open conflict', undefined, productStockSchema)

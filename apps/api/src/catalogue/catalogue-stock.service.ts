@@ -109,6 +109,29 @@ export class CatalogueStockService {
     return this.auth.authenticated(ctx, { permission: 'products.view' }, async data => ({ count: await data.stock.conflictCount() }));
   }
 
+  /**
+   * Negative inventory: products whose latest ERP stock was below 0, furthest below first. erpStock is 0 for each (what
+   * recon and the files use); erpNegativeStock is the ERP's own value; the catalogue stock may be an owner value.
+   */
+  negativeStock(ctx: RequestContext, query: z.infer<typeof contracts.negativeStockQuery>) {
+    return this.auth.authenticated(ctx, { permission: 'products.view' }, async data => {
+      const { rows, total } = await data.stock.negativeStock((query.page - 1) * query.pageSize, query.pageSize);
+      return {
+        page: query.page, pageSize: query.pageSize, total,
+        rows: rows.map(p => ({
+          productId: p.id, barcode: p.barcode, sku: p.sku, nameEn: p.nameEn, nameAr: p.nameAr, status: p.status,
+          erpNegativeStock: p.erpNegativeStock!, updatedAt: p.updatedAt,
+          ...this.stockView(p.erpStock, p.stockEdit ? { ...p.stockEdit, state: p.stockEdit.state as StockEditState } : null),
+        })),
+      };
+    });
+  }
+
+  /** The dashboard count: "N products with negative stock". */
+  negativeStockCount(ctx: RequestContext) {
+    return this.auth.authenticated(ctx, { permission: 'products.view' }, async data => ({ count: await data.stock.negativeStockCount() }));
+  }
+
   // ── One product ──
 
   /** The product's catalogue stock, the ERP stock, the owner edit (who, when, why) and any open conflict. */

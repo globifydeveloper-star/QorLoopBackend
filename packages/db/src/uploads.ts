@@ -162,7 +162,7 @@ export class UploadRepository {
       where: { tenantId: this.tenantId },
       select: {
         id: true, normalizedBarcode: true, sku: true, nameEn: true, nameAr: true, brand: true, erpCategory: true,
-        erpPrice: true, costPrice: true, erpStock: true, erpActive: true, inLatestErpFile: true,
+        erpPrice: true, costPrice: true, erpStock: true, erpNegativeStock: true, erpActive: true, inLatestErpFile: true,
         blockedAt: true, // the apply still updates a blocked product; only the change list and its counts skip it
       },
     });
@@ -179,15 +179,15 @@ export class UploadRepository {
       const text = (n: number | null) => (n === null ? null : String(n));
       const ids = await this.tx.$queryRaw<{ id: string; barcode: string }[]>`
         INSERT INTO products (id, tenant_id, barcode, normalized_barcode, sku, name_en, name_ar, brand, erp_category,
-                              erp_price, cost_price, erp_stock, erp_active, in_latest_erp_file, status, created_at, updated_at)
+                              erp_price, cost_price, erp_stock, erp_negative_stock, erp_active, in_latest_erp_file, status, created_at, updated_at)
         SELECT gen_random_uuid(), ${this.tenantId}::uuid, v.barcode, v.barcode, v.sku, v.name_en, v.name_ar, v.brand, v.erp_category,
-               v.erp_price::numeric, v.cost_price::numeric, v.erp_stock::int, v.erp_active::boolean, true, v.status, date_trunc('milliseconds', now()), date_trunc('milliseconds', now())
+               v.erp_price::numeric, v.cost_price::numeric, v.erp_stock::int, v.erp_negative_stock::int, v.erp_active::boolean, true, v.status, date_trunc('milliseconds', now()), date_trunc('milliseconds', now())
         FROM unnest(
           ${c.map(r => r.normalizedBarcode)}::text[], ${c.map(r => r.sku)}::text[], ${c.map(r => r.nameEn)}::text[], ${c.map(r => r.nameAr)}::text[],
           ${c.map(r => r.brand)}::text[], ${c.map(r => r.erpCategory)}::text[], ${c.map(r => text(r.erpPrice))}::text[],
-          ${c.map(r => text(r.costPrice))}::text[], ${c.map(r => String(r.erpStock))}::text[], ${c.map(r => String(r.erpActive))}::text[],
-          ${c.map(r => r.status)}::text[]
-        ) AS v(barcode, sku, name_en, name_ar, brand, erp_category, erp_price, cost_price, erp_stock, erp_active, status)
+          ${c.map(r => text(r.costPrice))}::text[], ${c.map(r => String(r.erpStock))}::text[], ${c.map(r => text(r.erpNegativeStock))}::text[],
+          ${c.map(r => String(r.erpActive))}::text[], ${c.map(r => r.status)}::text[]
+        ) AS v(barcode, sku, name_en, name_ar, brand, erp_category, erp_price, cost_price, erp_stock, erp_negative_stock, erp_active, status)
         RETURNING id, normalized_barcode AS barcode`;
       for (const r of ids) created.set(r.barcode, r.id);
     }
@@ -202,13 +202,13 @@ export class UploadRepository {
         UPDATE products AS p SET
           sku = v.sku, name_en = v.name_en, name_ar = v.name_ar, brand = v.brand, erp_category = v.erp_category,
           erp_price = v.erp_price::numeric, cost_price = v.cost_price::numeric, erp_stock = v.erp_stock::int,
-          erp_active = v.erp_active::boolean, in_latest_erp_file = v.in_latest::boolean, updated_at = date_trunc('milliseconds', now())
+          erp_negative_stock = v.erp_negative_stock::int, erp_active = v.erp_active::boolean, in_latest_erp_file = v.in_latest::boolean, updated_at = date_trunc('milliseconds', now())
         FROM unnest(
           ${c.map(r => r.id)}::uuid[], ${c.map(r => r.sku)}::text[], ${c.map(r => r.nameEn)}::text[], ${c.map(r => r.nameAr)}::text[],
           ${c.map(r => r.brand)}::text[], ${c.map(r => r.erpCategory)}::text[], ${c.map(r => text(r.erpPrice))}::text[],
-          ${c.map(r => text(r.costPrice))}::text[], ${c.map(r => String(r.erpStock))}::text[], ${c.map(r => String(r.erpActive))}::text[],
-          ${c.map(r => String(r.inLatestErpFile))}::text[]
-        ) AS v(id, sku, name_en, name_ar, brand, erp_category, erp_price, cost_price, erp_stock, erp_active, in_latest)
+          ${c.map(r => text(r.costPrice))}::text[], ${c.map(r => String(r.erpStock))}::text[], ${c.map(r => text(r.erpNegativeStock))}::text[],
+          ${c.map(r => String(r.erpActive))}::text[], ${c.map(r => String(r.inLatestErpFile))}::text[]
+        ) AS v(id, sku, name_en, name_ar, brand, erp_category, erp_price, cost_price, erp_stock, erp_negative_stock, erp_active, in_latest)
         WHERE p.tenant_id = ${this.tenantId}::uuid AND p.id = v.id`;
     }
   }

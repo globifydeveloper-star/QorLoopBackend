@@ -4,7 +4,7 @@ import type { ErpRow, MarketplaceRow } from '../upload/validate.js';
 
 const product = (o: Partial<ApplyProduct> = {}): ApplyProduct => ({
   id: 'p1', normalizedBarcode: '111', sku: 'S1', nameEn: 'Laban', nameAr: null, brand: 'B', erpCategory: 'Dairy',
-  erpPrice: 1.5, costPrice: 1, erpStock: 5, erpActive: true, inLatestErpFile: true, ...o,
+  erpPrice: 1.5, costPrice: 1, erpStock: 5, erpNegativeStock: null, erpActive: true, inLatestErpFile: true, ...o,
 });
 const row = (o: Partial<ErpRow> = {}): ErpRow => ({ rowNumber: 2, barcode: '111', nameEn: 'Laban', price: 1.5, stock: 5, active: true, ...o });
 const required = ['barcode', 'nameEn', 'price', 'stock'];
@@ -12,7 +12,7 @@ const required = ['barcode', 'nameEn', 'price', 'stock'];
 describe('planErpApply', () => {
   it('creates unknown barcodes with the given status and leaves unchanged products alone', () => {
     const plan = planErpApply([row(), row({ barcode: '222', nameEn: 'Milk', nameAr: 'حليب' })], [product()], required, 'new');
-    expect(plan.create).toEqual([{ normalizedBarcode: '222', sku: null, nameEn: 'Milk', nameAr: 'حليب', brand: null, erpCategory: null, erpPrice: 1.5, costPrice: null, erpStock: 5, erpActive: true, status: 'new', rowNumber: 2 }]);
+    expect(plan.create).toEqual([{ normalizedBarcode: '222', sku: null, nameEn: 'Milk', nameAr: 'حليب', brand: null, erpCategory: null, erpPrice: 1.5, costPrice: null, erpStock: 5, erpNegativeStock: null, erpActive: true, status: 'new', rowNumber: 2 }]);
     expect(plan.update).toEqual([]);
     expect(plan.changes).toEqual([]);
     expect(plan.barcodes).toEqual(['111', '222']);
@@ -35,6 +35,50 @@ describe('planErpApply', () => {
       { productId: 'p1', field: 'inLatestErpFile', old: false, new: true, rowNumber: 2, barcode: '111' },
     ]);
     expect(plan.update.map(u => u.id)).toEqual(['p1']);
+  });
+});
+
+describe('planErpApply keeps a negative ERP stock beside erpStock 0 (negative inventory)', () => {
+  const negative = (stock: number) => row({ stock: 0, negativeStockClamped: true, negativeStock: stock });
+
+  it('a new product: erpStock 0 and the ERP value in erpNegativeStock', () => {
+    const plan = planErpApply([negative(-7)], [], required, 'active');
+    expect(plan.create).toEqual([expect.objectContaining({ erpStock: 0, erpNegativeStock: -7 })]);
+    expect(plan.skipped).toEqual([]);
+  });
+
+  it('an existing product going below 0: one stock change row (5 -> 0), the value written without its own change row', () => {
+    const plan = planErpApply([negative(-3)], [product()], required, 'new');
+    expect(plan.changes).toEqual([{ productId: 'p1', field: 'erpStock', old: 5, new: 0, rowNumber: 2, barcode: '111' }]);
+    expect(plan.update).toEqual([expect.objectContaining({ id: 'p1', erpStock: 0, erpNegativeStock: -3 })]);
+  });
+
+  it('still below 0 by a different amount: updated with no change row; the same amount: left alone', () => {
+    const moved = planErpApply([negative(-9)], [product({ erpStock: 0, erpNegativeStock: -3 })], required, 'new');
+    expect(moved.changes).toEqual([]);
+    expect(moved.update).toEqual([expect.objectContaining({ id: 'p1', erpNegativeStock: -9 })]);
+    const same = planErpApply([negative(-3)], [product({ erpStock: 0, erpNegativeStock: -3 })], required, 'new');
+    expect(same.update).toEqual([]);
+  });
+
+  it('back to 0 or more clears it; a staged row without the value (before it was recorded) clears it too', () => {
+    const back = planErpApply([row({ stock: 4 })], [product({ erpStock: 0, erpNegativeStock: -3 })], required, 'new');
+    expect(back.update).toEqual([expect.objectContaining({ id: 'p1', erpStock: 4, erpNegativeStock: null })]);
+    const legacy = planErpApply([row({ stock: 0, negativeStockClamped: true })], [product({ erpStock: 0, erpNegativeStock: -3 })], required, 'new');
+    expect(legacy.update).toEqual([expect.objectContaining({ erpNegativeStock: null })]);
+  });
+
+  it('stock not mapped: the stored value is left alone', () => {
+    const plan = planErpApply([negative(-9)], [product({ erpStock: 0, erpNegativeStock: -3 })], ['barcode', 'nameEn', 'price'], 'new');
+    expect(plan.update).toEqual([]);
+  });
+
+  it('productProblem refuses what CHECK product_erp_negative_stock_valid refuses', () => {
+    const ok = { normalizedBarcode: '1', nameEn: 'A', erpPrice: 1, costPrice: null, erpStock: 0 };
+    expect(productProblem({ ...ok, erpNegativeStock: -1 })).toBeNull();
+    expect(productProblem({ ...ok, erpNegativeStock: null })).toBeNull();
+    expect(productProblem({ ...ok, erpNegativeStock: 0 })).toBe('Negative stock must be a whole number below 0');
+    expect(productProblem({ ...ok, erpNegativeStock: -1.5 })).toBe('Negative stock must be a whole number below 0');
   });
 });
 

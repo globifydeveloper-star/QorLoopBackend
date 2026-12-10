@@ -401,6 +401,7 @@ export const uploadChangesQuery = z.object({
   page, pageSize,
 }).strict();
 export const stockConflictsQuery = z.object({ page, pageSize }).strict();
+export const negativeStockQuery = z.object({ page, pageSize }).strict();
 export const stockValue = z.number().int().min(0).max(STOCK_MAX);
 const stockReason = z.string().trim().max(STOCK_REASON_MAX).optional().transform(v => v || null);
 /** Optimistic concurrency by value: the ERP stock and the catalogue stock as last shown; 409 when either moved. */

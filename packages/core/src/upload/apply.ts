@@ -13,6 +13,8 @@ export interface ApplyProduct {
   erpPrice: number;
   costPrice: number | null;
   erpStock: number;
+  /** the ERP's stock when it was below 0 (erpStock then holds 0); null otherwise. Not a reviewed change: no change row. */
+  erpNegativeStock: number | null;
   erpActive: boolean;
   inLatestErpFile: boolean;
 }
@@ -67,13 +69,16 @@ const INT_MAX = 2_147_483_647;
 const PRODUCT_STATUSES = new Set(['active', 'inactive', 'new']);
 const money = (n: unknown) => typeof n === 'number' && Number.isFinite(n) && n >= 0 && n < MONEY_LIMIT;
 
-export function productProblem(p: { normalizedBarcode: string; nameEn: string; erpPrice: number; costPrice: number | null; erpStock: number; status?: string }): string | null {
+export function productProblem(p: { normalizedBarcode: string; nameEn: string; erpPrice: number; costPrice: number | null; erpStock: number; erpNegativeStock?: number | null; status?: string }): string | null {
   if (typeof p.normalizedBarcode !== 'string' || !/^[0-9]+$/.test(p.normalizedBarcode) || p.normalizedBarcode.startsWith('0')) return 'Barcode must be digits only and not start with 0';
   if (p.status !== undefined && !PRODUCT_STATUSES.has(p.status)) return 'Product status is not valid';
   if (typeof p.nameEn !== 'string' || !p.nameEn) return 'Product name is empty';
   if (!money(p.erpPrice)) return 'Price must be 0 or more and below 1,000,000,000';
   if (p.costPrice !== null && !money(p.costPrice)) return 'Cost must be 0 or more and below 1,000,000,000';
   if (!Number.isInteger(p.erpStock) || p.erpStock < 0 || p.erpStock > INT_MAX) return 'Stock must be a whole number, 0 or more';
+  // CHECK product_erp_negative_stock_valid (202612100001)
+  const n = p.erpNegativeStock;
+  if (n !== undefined && n !== null && (!Number.isInteger(n) || n >= 0 || n < -INT_MAX - 1)) return 'Negative stock must be a whole number below 0';
   return null;
 }
 
@@ -114,9 +119,13 @@ function fileValue(r: ErpRow, key: (typeof ERP_FIELDS)[number][0]): FieldValue {
  * - Every row in the file marks its product as in the latest ERP file.
  * - A negative cost (staged before validation ignored it) is treated as unknown: blank on a new product, kept on an existing one.
  * - A row the database would refuse (productProblem) is skipped and reported; the rest still applies.
+ * - A negative ERP stock is written as erpStock 0 with the ERP's value in erpNegativeStock (null otherwise), when the stock
+ *   column is mapped. erpNegativeStock is never a change row or audit event (the stock change itself is), but a product
+ *   whose only difference is that value is still updated.
  */
 export function planErpApply(rows: ErpRow[], products: ApplyProduct[], mappedKeys: Iterable<string>, newStatus: 'active' | 'new'): ErpApplyPlan {
   const mapped = new Set(mappedKeys);
+  const stockMapped = mapped.has('stock');
   const fields = ERP_FIELDS.filter(([key]) => mapped.has(key));
   const byBarcode = new Map(products.map(p => [p.normalizedBarcode, p] as const));
   const plan: ErpApplyPlan = { create: [], update: [], changes: [], barcodes: [], skipped: [] };
@@ -130,10 +139,12 @@ export function planErpApply(rows: ErpRow[], products: ApplyProduct[], mappedKey
     const costIgnored = staged.costIgnored === true || (staged.cost !== undefined && !(staged.cost >= 0));
     const r: ErpRow = costIgnored ? { ...staged, cost: undefined } : staged;
     const p = byBarcode.get(r.barcode);
+    // staged before negativeStock was recorded: the value is unknown, so it is not shown rather than guessed
+    const negative = r.negativeStockClamped ? (r.negativeStock ?? null) : null;
     if (!p) {
       const created: NewProduct = {
         normalizedBarcode: r.barcode, sku: r.sku ?? null, nameEn: r.nameEn, nameAr: r.nameAr ?? null, brand: r.brand ?? null,
-        erpCategory: r.category ?? null, erpPrice: money3(r.price)!, costPrice: money3(r.cost ?? null), erpStock: r.stock, erpActive: r.active,
+        erpCategory: r.category ?? null, erpPrice: money3(r.price)!, costPrice: money3(r.cost ?? null), erpStock: r.stock, erpNegativeStock: negative, erpActive: r.active,
         status: newStatus, rowNumber: r.rowNumber,
       };
       const problem = productProblem(created);
@@ -152,7 +163,9 @@ export function planErpApply(rows: ErpRow[], products: ApplyProduct[], mappedKey
     for (const [key, field] of fields) if (!(key === 'cost' && costIgnored)) change(field, fileValue(r, key));
     if (!p.nameAr && r.nameAr) change('nameAr', r.nameAr);
     change('inLatestErpFile', true);
-    if (!changes.length) continue;
+    const negativeMoved = stockMapped && p.erpNegativeStock !== negative;
+    if (negativeMoved) next.erpNegativeStock = negative;
+    if (!changes.length && !negativeMoved) continue;
     const problem = productProblem({ ...next, normalizedBarcode: p.normalizedBarcode });
     if (problem) { plan.skipped.push({ rowNumber: r.rowNumber, reason: problem }); continue; }
     plan.changes.push(...changes);

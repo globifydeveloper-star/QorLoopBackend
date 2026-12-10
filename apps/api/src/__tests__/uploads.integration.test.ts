@@ -868,6 +868,32 @@ describe('confirm and apply', () => {
     expect((await product(s, '6291069207200')).erpStock).toBe(0);
     expect((await product(s, '6291069207217')).erpStock).toBe(0);
     expect((await product(s, '6291069207224')).erpStock).toBe(7);
+    // The dashboard's negative inventory (migration 202612100001): the ERP's own value is kept beside erpStock 0.
+    expect((await product(s, '6291069207200')).erpNegativeStock).toBe(-2);
+    expect((await product(s, '6291069207224')).erpNegativeStock).toBeNull();
+    expect((await h.request('GET', '/api/recon/summary', s, m)).json().data.negativeStock).toBe(2);
+    expect((await h.request('GET', '/api/catalogue/stock/negative/count', s, m)).json().data).toEqual({ count: 2 });
+    const list = (await h.request('GET', '/api/catalogue/stock/negative', s, m)).json().data;
+    expect(list.total).toBe(2);
+    expect(list.rows.map((r: { barcode: string; erpNegativeStock: number; erpStock: number; catalogueStock: number; source: string }) =>
+      [r.barcode, r.erpNegativeStock, r.erpStock, r.catalogueStock, r.source])).toEqual([
+      ['6291069207217', -30, 0, 0, 'erp'], // furthest below 0 first
+      ['6291069207200', -2, 0, 0, 'erp'],
+    ]);
+
+    // A later file with real stock clears it; one still below 0 updates the value (no extra change row for it).
+    const next = await reviewed(s, m, await xlsx([
+      erpHeader,
+      ['6291069207200', 'Oversold by two', 5.25, 4],
+      ['6291069207217', 'Oversold by thirty', 3, -12],
+      ['6291069207224', 'In stock', 3, 7],
+      ['6291069207248', 'Another in stock', 3, 1],
+      ['6291069207255', 'Yet another', 3, 1],
+    ]), erpFields);
+    expect((await apply(s, m, next)).statusCode).toBe(200);
+    expect((await product(s, '6291069207200')).erpNegativeStock).toBeNull();
+    expect((await product(s, '6291069207217')).erpNegativeStock).toBe(-12);
+    expect((await h.request('GET', '/api/recon/summary', s, m)).json().data.negativeStock).toBe(1);
   });
 
   it('a duplicate barcode whose first row is oversold keeps the later row with real stock, and says so in the errors download', async () => {
