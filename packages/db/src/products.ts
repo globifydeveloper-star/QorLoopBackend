@@ -116,7 +116,7 @@ const TAB_WHERE: Record<ProductTab, Prisma.ProductWhereInput> = {
 /** Never the image storage key. */
 export const productSelect = {
   id: true, barcode: true, sku: true, nameEn: true, nameAr: true, brand: true, size: true, erpCategory: true,
-  categoryId: true, subcategoryId: true, erpPrice: true, costPrice: true, erpStock: true, erpActive: true,
+  categoryId: true, subcategoryId: true, erpPrice: true, costPrice: true, erpStock: true, erpNegativeStock: true, erpActive: true,
   status: true, inLatestErpFile: true, blockedAt: true, blockedReason: true, blockedBy: true, createdAt: true, updatedAt: true,
 } satisfies Prisma.ProductSelect;
 
