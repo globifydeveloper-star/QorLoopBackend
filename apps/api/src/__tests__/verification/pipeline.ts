@@ -20,7 +20,7 @@ export type DatasetRun = {
   erp1: UploadResult; erp2?: UploadResult; market: Partial<Record<MarketplaceId, UploadResult>>;
   products: Awaited<ReturnType<typeof readProducts>>;
   listings: { marketplaceId: string; marketplaceProductId: string; barcode: string | null }[];
-  recon: { barcode: string; marketplaceId: string; status: string; marketplacePrice: number | null; source: string | null; actualPrice: number | null;
+  recon: { barcode: string; marketplaceId: string; status: string; marketplacePrice: number | null; source: string | null; actualPrice: number | null; erpPrice: number | null;
     catalogueAvailable: boolean | null; erpAvailable: boolean | null; priceMismatch: boolean; priceMismatchVsErp: boolean; stockIssue: string | null }[];
   summary: { marketplaceId: string; stale: boolean; stock: number; price: number; total: number; notListed: number; missingFromErp: number; newCount: number; noData: number }[];
   enabledWithoutFile: MarketplaceId[];
@@ -134,9 +134,12 @@ export function pipeline(h: Harness) {
   }
 
   async function readRecon(tenantId: string): Promise<DatasetRun['recon']> {
-    const rows = await h.fixture.prisma.reconRow.findMany({ where: { tenantId }, include: { product: { select: { normalizedBarcode: true } } } });
-    return rows.map(r => ({ barcode: r.product.normalizedBarcode, marketplaceId: r.marketplaceId, status: r.status, marketplacePrice: fils(r.marketplacePrice),
-      source: r.marketplacePriceSource, actualPrice: fils(r.actualPrice), catalogueAvailable: r.catalogueAvailable, erpAvailable: r.erpAvailable,
+    // No include: Prisma would send one bind parameter per product id, over PostgreSQL's 32,767 limit at 50,000 rows.
+    const [rows, products] = await Promise.all([h.fixture.prisma.reconRow.findMany({ where: { tenantId } }),
+      h.fixture.prisma.product.findMany({ where: { tenantId }, select: { id: true, normalizedBarcode: true } })]);
+    const barcodeOf = new Map(products.map(x => [x.id, x.normalizedBarcode]));
+    return rows.map(r => ({ barcode: barcodeOf.get(r.productId)!, marketplaceId: r.marketplaceId, status: r.status, marketplacePrice: fils(r.marketplacePrice),
+      source: r.marketplacePriceSource, actualPrice: fils(r.actualPrice), erpPrice: fils(r.erpPrice), catalogueAvailable: r.catalogueAvailable, erpAvailable: r.erpAvailable,
       priceMismatch: r.priceMismatchVsMarketplace, priceMismatchVsErp: r.priceMismatchVsErp, stockIssue: r.stockIssue }));
   }
 
@@ -177,8 +180,9 @@ export function pipeline(h: Harness) {
   async function refresh(result: DatasetRun) {
     const { store, manager } = result;
     result.products = await readProducts(store.id);
-    const listings = await h.fixture.prisma.listing.findMany({ where: { tenantId: store.id }, include: { product: { select: { normalizedBarcode: true } } } });
-    result.listings = listings.map(l => ({ marketplaceId: l.marketplaceId, marketplaceProductId: l.marketplaceProductId, barcode: l.product?.normalizedBarcode ?? null }));
+    const listings = await h.fixture.prisma.listing.findMany({ where: { tenantId: store.id } });
+    const barcodeOf = new Map(result.products.map(x => [x.id, x.normalizedBarcode]));
+    result.listings = listings.map(l => ({ marketplaceId: l.marketplaceId, marketplaceProductId: l.marketplaceProductId, barcode: l.productId ? barcodeOf.get(l.productId) ?? null : null }));
     result.recon = await readRecon(store.id);
     const summary = await h.request('GET', '/api/recon/summary?reference=marketplace', store, manager);
     expect(summary.statusCode).toBe(200);
@@ -207,9 +211,9 @@ export function pipeline(h: Harness) {
     return rows;
   }
 
-  async function generate(store: Store, who: Session, marketplaceId: MarketplaceId, kind: string, scope: string): Promise<GeneratedOutcome> {
+  async function generate(store: Store, who: Session, marketplaceId: MarketplaceId, kind: string, scope: string, reference: 'marketplace' | 'erp' = 'marketplace'): Promise<GeneratedOutcome> {
     const t0 = Date.now();
-    const body = { marketplaceId, kind, scope, reference: 'marketplace' };
+    const body = { marketplaceId, kind, scope, reference };
     const preview = await h.request('POST', '/api/generated-files/preview', store, who, body);
     const columns = marketplaceId === 'talabat' ? TALABAT_HEADERS.length : SNOONU_HEADERS.length;
     if (preview.statusCode !== 200) return { previewStatus: preview.statusCode, previewMessage: preview.json().error?.message ?? null, preview: null, header: [], rows: [], ms: Date.now() - t0 };

@@ -204,13 +204,28 @@ export type CatalogueProduct = {
 };
 
 /** R03/R04: product key or 'unmatched' or 'ambiguous'. */
+const matchIndex = new WeakMap<CatalogueProduct[], { barcode: Map<string, string[]>; sku: Map<string, string[]> }>();
+/** Same answer as scanning every product; built once per catalogue so 50,000 listings stay linear. */
+function indexOf(products: CatalogueProduct[]) {
+  let idx = matchIndex.get(products);
+  if (!idx) {
+    idx = { barcode: new Map(), sku: new Map() };
+    for (const p of products) {
+      idx.barcode.set(p.barcode, [...(idx.barcode.get(p.barcode) ?? []), p.key]);
+      if (p.sku !== null) idx.sku.set(p.sku, [...(idx.sku.get(p.sku) ?? []), p.key]);
+    }
+    matchIndex.set(products, idx);
+  }
+  return idx;
+}
 export function refMatch(listing: { barcodes: string[]; id: string }, products: CatalogueProduct[]): string | 'unmatched' | 'ambiguous' {
-  const byBarcode = new Set(products.filter(p => listing.barcodes.includes(p.barcode)).map(p => p.key));
+  const idx = indexOf(products);
+  const byBarcode = new Set(listing.barcodes.flatMap(b => idx.barcode.get(b) ?? []));
   if (byBarcode.size > 1) return 'ambiguous';
   if (byBarcode.size === 1) return [...byBarcode][0]!;
-  const bySku = products.filter(p => p.sku !== null && p.sku === listing.id.trim());
+  const bySku = idx.sku.get(listing.id.trim()) ?? [];
   if (bySku.length > 1) return 'ambiguous';
-  return bySku[0]?.key ?? 'unmatched';
+  return bySku[0] ?? 'unmatched';
 }
 
 // ───────────────────────────── pricing ─────────────────────────────

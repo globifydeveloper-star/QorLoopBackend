@@ -106,7 +106,7 @@ ages are relative to the run time, so the stored answers do not depend on the da
 | `stock` | threshold 5: stock −3, 0, 5 (= threshold), 4, 6, 100; ERP-inactive (`No`, `false`); stock as text; non-numeric stock and price; missing price, name and stock; Snoonu `Yes`/`no`/`1`/`0`/`12`/unreadable availability |
 | `prices` | tolerance 0.050: exactly at ±tolerance, 1 fils inside, 1 fils outside; 99,999.999 and 12,345.678; 4-decimal ERP price (half-fils); float noise `0.1+0.2`; numeric cells; zero price |
 | `rules` | each rule source: active, expired, future and open-ended offers; product fixed/same/amount; subcategory over category; per-marketplace (Talabat only, 0.25 rounding) over default; half-fils percent; large percent |
-| `names` | Arabic, empty Arabic, 460-character name, `Café "Crème" & <Co> ½` and RTL mark, names starting `=` `@` `+` `-`; a second ERP file (Arabic name kept, empty one filled, a new product) |
+| `names` | Arabic, empty Arabic, 459-character name, `Café "Crème" & <Co> ½` and RTL mark, names starting `=` `@` `+` `-`; a second ERP file (Arabic name kept, empty one filled, a new product) |
 | `presence` | ERP only, marketplace only, both, blocked (listed and not), inactive (listed available/unavailable, not listed), ERP-inactive, dropped from the second full ERP file (listed available/unavailable), new in the second file |
 | `stale` | Talabat file 13 h old, Snoonu file 11 h old, `stale_hours` 12 |
 | `formats` | Talabat `active` booleans with numeric/text prices; Snoonu `Availability for <branch>(Update)` and `Price For Branch <branch>(Update)`, `TRUE`/`false`/`Yes`, 3-decimal and numeric prices |
@@ -144,47 +144,49 @@ Prisma. An offer that already ended cannot be created through the API, so the se
 
 **Attribution.** Each disagreement is re-judged once per finding below. The reference is rerun with that single
 observed behaviour switched on (`REF_CONFIG`, clearly labelled attribution-only). A disagreement that disappears is
-attributed to that finding. The 23 per-feature tests fail on any disagreement that no finding explains. All headline
+attributed to that finding. The 24 per-feature tests fail on any disagreement that no finding explains. All headline
 numbers use the documented rules.
 
 ### Golden datasets (9 datasets and 2 rejection files, PGlite)
 
+These are the final numbers. Since the Step 4 commit, generated files are also compared for `reference = erp` (192 file requests instead of 96), and the ERP price-mismatch flag is a feature of its own.
+
 | Feature | Cases | Exact | Not exact | Found | Missed | False alarms | Wrong values | Exact-match | Precision | Recall |
 |---|---|---|---|---|---|---|---|---|---|---|
-| erp-row-validation | 184 | 182 | 2 | 9 | 0 | 2 | 2 | 98.91% | 81.82% | 100.00% |
+| availability | 233 | 233 | 0 | 0 | 0 | 0 | 0 | 100.00% | n/a | n/a |
 | barcode-normalisation | 154 | 151 | 3 | 4 | 0 | 1 | 3 | 98.05% | 80.00% | 100.00% |
+| blocked-ignored (no row, not in files) | 48 | 48 | 0 | 0 | 0 | 0 | 0 | 100.00% | n/a | n/a |
 | catalogue-fields | 151 | 139 | 12 | 0 | 0 | 1 | 12 | 92.05% | 0.00% (1 false alarm, no expected problems) | n/a |
-| names (EN, AR) | 150 | 147 | 3 | 0 | 0 | 0 | 3 | 98.00% | n/a | n/a |
+| erp-row-validation | 184 | 182 | 2 | 9 | 0 | 2 | 2 | 98.91% | 81.82% | 100.00% |
+| expected-price (value and source) | 242 | 225 | 17 | 0 | 0 | 0 | 17 | 92.98% | n/a | n/a |
+| file-blocking (file / blocked / nothing to update) | 192 | 192 | 0 | 50 | 0 | 0 | 0 | 100.00% | 100.00% | 100.00% |
+| file-header | 142 | 142 | 0 | 0 | 0 | 0 | 0 | 100.00% | n/a | n/a |
+| file-row-order | 142 | 132 | 10 | 0 | 0 | 0 | 10 | 92.96% | n/a | n/a |
+| file-rows (right rows, unchanged rows excluded) | 765 | 751 | 14 | 751 | 14 | 0 | 14 | 98.17% | 100.00% | 98.17% |
+| file-values (every cell) | 751 | 671 | 80 | 0 | 0 | 0 | 80 | 89.35% | n/a | n/a |
 | marketplace-row-validation | 119 | 119 | 0 | 2 | 0 | 0 | 0 | 100.00% | 100.00% | 100.00% |
 | matching (barcode 1-3, GTIN-14, SKU fallback) | 117 | 116 | 1 | 5 | 0 | 1 | 1 | 99.15% | 83.33% | 100.00% |
+| names (EN, AR) | 150 | 147 | 3 | 0 | 0 | 0 | 3 | 98.00% | n/a | n/a |
+| price-mismatch | 100 | 95 | 5 | 41 | 2 | 0 | 5 | 95.00% | 100.00% | 95.35% |
+| price-mismatch-vs-erp (ERP reference) | 100 | 88 | 12 | 25 | 2 | 0 | 12 | 88.00% | 100.00% | 92.59% |
 | recon-row-present | 247 | 242 | 5 | 242 | 4 | 1 | 5 | 97.98% | 99.59% | 98.37% |
 | recon-status | 242 | 240 | 2 | 173 | 2 | 0 | 2 | 99.17% | 100.00% | 98.86% |
-| expected-price (value and source) | 242 | 225 | 17 | 0 | 0 | 0 | 17 | 92.98% | n/a | n/a |
-| availability (should be available) | 233 | 233 | 0 | 0 | 0 | 0 | 0 | 100.00% | n/a | n/a |
-| stock-issue | 233 | 233 | 0 | 20 | 0 | 0 | 0 | 100.00% | 100.00% | 100.00% |
-| price-mismatch | 100 | 95 | 5 | 41 | 2 | 0 | 5 | 95.00% | 100.00% | 95.35% |
-| blocked-ignored (no row, not in files) | 28 | 28 | 0 | 0 | 0 | 0 | 0 | 100.00% | n/a | n/a |
-| stale | 16 | 16 | 0 | 1 | 0 | 0 | 0 | 100.00% | 100.00% | 100.00% |
-| summary-counts (stock, price, total, not listed, missing, new) | 16 | 13 | 3 | 0 | 0 | 0 | 3 | 81.25% | n/a | n/a |
-| file-blocking (file / blocked / nothing to update) | 96 | 96 | 0 | 25 | 0 | 0 | 0 | 100.00% | 100.00% | 100.00% |
-| file-header | 71 | 71 | 0 | 0 | 0 | 0 | 0 | 100.00% | n/a | n/a |
-| file-row-order | 71 | 66 | 5 | 0 | 0 | 0 | 5 | 92.96% | n/a | n/a |
-| file-rows (right rows, unchanged rows excluded) | 401 | 394 | 7 | 394 | 7 | 0 | 7 | 98.25% | 100.00% | 98.25% |
-| file-values (every cell) | 394 | 348 | 46 | 0 | 0 | 0 | 46 | 88.32% | n/a | n/a |
 | round-trip | 56 | 56 | 0 | 0 | 0 | 0 | 0 | 100.00% | n/a | n/a |
-| upload-rejection (>20%, exactly 20%, message, no partial data) | 4 | 4 | 0 | 1 | 0 | 0 | 0 | 100.00% | 100.00% | 100.00% |
+| stale | 16 | 16 | 0 | 1 | 0 | 0 | 0 | 100.00% | 100.00% | 100.00% |
+| stock-issue | 233 | 233 | 0 | 20 | 0 | 0 | 0 | 100.00% | 100.00% | 100.00% |
+| summary-counts (stock, price, total, not listed, missing, new) | 16 | 13 | 3 | 0 | 0 | 0 | 3 | 81.25% | n/a | n/a |
 | tenant-isolation (twin tenant) | 2 | 2 | 0 | 0 | 0 | 0 | 0 | 100.00% | n/a | n/a |
-| **All** | **3,327** | **3,216** | **111** | | | | | **96.66%** | | |
+| upload-rejection (>20%, exactly 20%, message, no partial data) | 4 | 4 | 0 | 1 | 0 | 0 | 0 | 100.00% | 100.00% | 100.00% |
+| **All** | **4,406** | **4,237** | **169** | | | | | **96.16%** | | |
 
-Not exact, by cause: BUG-1 84, GAP-1 14, BUG-2 12, GAP-2 1. **Unexplained: 0.** Without the two documentation gaps
-(GAP-1/GAP-2, where the documents are silent) the product is exact on 3,231 of 3,327 cases (97.11%).
-The 96 disagreements from the two bugs are concentrated in `prices`, `rules` and `barcodes`. The other six datasets
-(`stock`, `names`, `presence`, `stale`, `formats`, `presence-twin`) have no disagreement except GAP-2 (one stored stock).
+Not exact, by cause: BUG-1 136 (`prices` 58, `rules` 78), GAP-1 20 (`prices`), BUG-2 12 (`barcodes`), GAP-2 1 (`stock`). **Unexplained: 0.**
+Without the two documentation gaps (GAP-1/GAP-2, where the documents are silent) the product is exact on 4,258 of 4,406 cases (96.64%).
+The other six datasets (`stock`, `names`, `presence`, `stale`, `formats`, `presence-twin`) have no disagreement except GAP-2 (one stored stock).
 
 ### Generated large store (5,000 products, PGlite)
 
-91,775 of 91,775 cases exact (100%), including 15,945 file rows, 660 price mismatches, 420 stock issues and 1,020
-round-trip products. Its prices have at most 2 decimals, so BUG-1 cannot show here. 50,000 products: see Step 6.
+128,298 of 128,298 cases exact (100%), including 31,890 file rows (both references), 660 price mismatches, 420 stock
+issues and 1,020 round-trip products. Its prices have at most 2 decimals, so BUG-1 cannot show here. 50,000 products: see Step 6.
 
 ### Findings from step 4
 
@@ -223,8 +225,7 @@ them to `it`).
   as a sixth source; BR 5.1 lists five (`offer | product | category | marketplace | default`). The comparison treats
   `subcategory` as `category`.
 - **GAP-4 (documentation gap): an empty selection gives a 409**, "There is nothing to update for this selection.",
-  rather than an empty file. ADR 011 does not say what happens. This happened in 19 of 96 file requests (no
-  mismatches of that kind). The other 6 non-file outcomes are the documented quantity-availability block (Snoonu
+  rather than an empty file. ADR 011 does not say what happens. This happened in 19 of the first 96 file requests (marketplace reference; no mismatches of that kind). The other 6 non-file outcomes are the documented quantity-availability block (Snoonu
   quantities in `stock`).
 - **Agrees with the documents** (no disagreement at all):
   - GTIN-14/EAN-13 and leading-zero matching, SKU fallback, barcode 3 matching, unmatched rows
@@ -293,8 +294,8 @@ security policy):
 - **Reads:** all 35 `GET /api/*` endpoints were called as tenant A's Owner. The needles were tenant B's id, its product,
   upload, generated-file, listing and user ids, an invitation, a category, and the marker `ZZ-OTHER-TENANT`. **No
   response contained any of them.** Every read by a B id (`/uploads/{id}`, `/review`, `/errors`, `/errors.xlsx`,
-  `/changes`, `/products/{id}`, `/history`, `/stock`, `/generated-files/{id}/download`, `/jobs/{jobId}`,
-  `/marketplace-values/…/{productId}`) returned **404**.
+  `/changes`, `/products/{id}`, `/history`, `/stock`, `/generated-files/{id}/download`,
+  `/marketplace-values/…/{productId}`, and `/generated-files/jobs/{jobId}` with B's real job id) returned **404**.
 - **Writes:** 12 by-id writes on B's rows, with valid bodies (product PATCH, price rule, offer, stock, export value,
   upload apply and discard, invitation revoke, role change, member removal, category PATCH and DELETE), all returned
   **404**, and B's products, listings, recon, change rows, audit count and category were unchanged.

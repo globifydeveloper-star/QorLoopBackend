@@ -65,7 +65,9 @@ async function generateAll(run: DatasetRun, mps: MarketplaceId[]) {
   const files = new Map<string, GeneratedOutcome>();
   for (const mp of mps) {
     if (run.market[mp]?.status !== 'applied') continue;
-    for (const kind of KINDS) for (const scope of SCOPES) files.set(`${mp}/${kind}/${scope}`, await p.generate(run.store, run.manager, mp, kind, scope));
+    for (const reference of ['marketplace', 'erp'] as const) for (const kind of KINDS) for (const scope of SCOPES) {
+      files.set(`${mp}/${kind}/${scope}${reference === 'erp' ? '/erp' : ''}`, await p.generate(run.store, run.manager, mp, kind, scope, reference));
+    }
   }
   return files;
 }
@@ -79,14 +81,19 @@ function compare(out: Check[], ds: Dataset, run: DatasetRun, e: ExpectedDataset,
     const rows = which === 'erp1' ? ds.erp : ds.erp2!;
     const actualByRow = new Map<number, Set<string>>();
     for (const err of u.errors) actualByRow.set(err.row, new Set([...(actualByRow.get(err.row) ?? []), FIELD_OF_HEADER[(err.column ?? '').toLowerCase()] ?? err.column ?? '?']));
+    const validByRow = new Map(v.products.map(x => [x.row, x.barcode] as const));
+    const productByName = new Map<string, (typeof run.products)[number]>();
+    for (const x of run.products) if (!productByName.has(x.nameEn)) productByName.set(x.nameEn, x);
+    const errorFieldsByRow = new Map<number, Set<string>>();
+    for (const x of v.errors) errorFieldsByRow.set(x.row, new Set([...(errorFieldsByRow.get(x.row) ?? []), x.field]));
     rows.forEach((r, i) => {
       const row = i + 2;
-      const expectedFields = [...new Set(v.errors.filter(x => x.row === row).map(x => x.field))].sort();
+      const expectedFields = [...(errorFieldsByRow.get(row) ?? [])].sort();
       const actualFields = [...(actualByRow.get(row) ?? [])].sort();
       add({ feature: 'erp-row-validation', caseId: `${which} row ${row}`, expectedProblem: expectedFields.length > 0, actualProblem: actualFields.length > 0, expected: expectedFields, actual: actualFields });
       if (which !== 'erp1') return;
-      const exp = v.products.find(x => x.row === row)?.barcode ?? null;
-      const product = run.products.find(x => x.nameEn === String(r[1] ?? '').trim());
+      const exp = validByRow.get(row) ?? null;
+      const product = productByName.get(String(r[1] ?? '').trim());
       add({ feature: 'barcode-normalisation', caseId: `row ${row} ${JSON.stringify(r[0])}`, expectedProblem: expectedFields.includes('barcode'), actualProblem: actualFields.includes('barcode'),
         expected: exp, actual: actualFields.length ? null : product?.normalizedBarcode ?? null });
     });
@@ -107,9 +114,10 @@ function compare(out: Check[], ds: Dataset, run: DatasetRun, e: ExpectedDataset,
     if (!m || !u) continue;
     const expRows = new Set(m.validation.errors.map(x => x.row)); const actRows = new Set(u.errors.map(x => x.row));
     (mp === 'talabat' ? ds.talabat! : ds.snoonu!).forEach((_, i) => add({ feature: 'marketplace-row-validation', caseId: `${mp} row ${i + 2}`, expectedProblem: expRows.has(i + 2), actualProblem: actRows.has(i + 2), expected: expRows.has(i + 2), actual: actRows.has(i + 2) }));
+    const stored = new Map(run.listings.filter(x => x.marketplaceId === mp).map(x => [mp === 'talabat' ? x.marketplaceProductId : ref.refBarcode(x.marketplaceProductId), x] as const));
     for (const l of m.listings) {
       const key = mp === 'talabat' ? l.id : ref.refBarcode(l.id);
-      const a = run.listings.find(x => x.marketplaceId === mp && (mp === 'talabat' ? x.marketplaceProductId === key : ref.refBarcode(x.marketplaceProductId) === key));
+      const a = stored.get(key);
       const actual = a ? a.barcode ?? 'unmatched' : 'no listing stored';
       add({ feature: 'matching', caseId: `${mp} ${l.id}`, expectedProblem: l.match === 'unmatched' || l.match === 'ambiguous', actualProblem: actual === 'unmatched' || actual === 'no listing stored', expected: l.match, actual });
     }
@@ -129,8 +137,12 @@ function compare(out: Check[], ds: Dataset, run: DatasetRun, e: ExpectedDataset,
     if (r.status === 'no_data' || r.status === 'new') continue;
     add({ feature: 'availability', caseId: k, expectedProblem: null, actualProblem: null, expected: r.shouldBeAvailable, actual: a.catalogueAvailable });
     add({ feature: 'stock-issue', caseId: k, expectedProblem: r.stockIssue !== null, actualProblem: a.stockIssue !== null, expected: r.stockIssue, actual: a.stockIssue });
-    if (r.actualFils !== null && r.status !== 'missing_from_erp') add({ feature: 'price-mismatch', caseId: k, expectedProblem: r.priceMismatch, actualProblem: a.priceMismatch,
-      expected: { mismatch: r.priceMismatch, listed: r.actualFils }, actual: { mismatch: a.priceMismatch, listed: a.actualPrice } });
+    if (r.actualFils !== null && r.status !== 'missing_from_erp') {
+      add({ feature: 'price-mismatch', caseId: k, expectedProblem: r.priceMismatch, actualProblem: a.priceMismatch,
+        expected: { mismatch: r.priceMismatch, listed: r.actualFils }, actual: { mismatch: a.priceMismatch, listed: a.actualPrice } });
+      add({ feature: 'price-mismatch-vs-erp', caseId: k, expectedProblem: r.priceMismatchVsErp, actualProblem: a.priceMismatchVsErp,
+        expected: { mismatch: r.priceMismatchVsErp, erp: r.erpFils }, actual: { mismatch: a.priceMismatchVsErp, erp: a.erpPrice } });
+    }
   }
   for (const [k, a] of actual) if (!expected.has(k)) add({ feature: blocked.has(a.barcode) ? 'blocked-ignored' : 'recon-row-present', caseId: `unexpected ${k}`, expectedProblem: false, actualProblem: true, expected: null, actual: a.status });
   for (const b of blocked) for (const mp of Object.keys(e.market)) add({ feature: 'blocked-ignored', caseId: `${b}|${mp} no recon row`, expectedProblem: false, actualProblem: actual.has(key(b, mp)), expected: false, actual: actual.has(key(b, mp)) });
@@ -146,8 +158,8 @@ function compare(out: Check[], ds: Dataset, run: DatasetRun, e: ExpectedDataset,
   }
   // generated files
   for (const [caseId, got] of files) {
-    const [mp, kind, scope] = caseId.split('/') as [MarketplaceId, ref.FileKind, 'mismatches' | 'all'];
-    const want = expectedFile(e, mp, kind, scope);
+    const [mp, kind, scope, erp] = caseId.split('/') as [MarketplaceId, ref.FileKind, 'mismatches' | 'all', string | undefined];
+    const want = expectedFile(e, mp, kind, scope, erp ? 'erp' : 'marketplace');
     const idOf = (row: unknown[]) => (mp === 'talabat' ? String(row[0] ?? '').trim() : ref.refBarcode(row[0]));
     const wantOutcome = want.blocked ? 'blocked' : want.empty ? 'nothing to update' : 'file';
     const gotOutcome = got.previewStatus === 200 ? 'file' : /nothing to update/i.test(got.previewMessage ?? '') ? 'nothing to update' : 'blocked';
@@ -156,8 +168,11 @@ function compare(out: Check[], ds: Dataset, run: DatasetRun, e: ExpectedDataset,
     add({ feature: 'file-header', caseId, expectedProblem: null, actualProblem: null, expected: want.header, actual: got.header });
     const wantIds = want.rows.map(idOf); const gotIds = got.rows.map(idOf);
     add({ feature: 'file-row-order', caseId, expectedProblem: null, actualProblem: null, expected: wantIds, actual: gotIds });
+    const group = (rows: unknown[][]) => { const g = new Map<string, unknown[][]>(); for (const r of rows) { const k = idOf(r); g.set(k, [...(g.get(k) ?? []), r]); } return g; };
+    const wantBy = group(want.rows); const gotBy = group(got.rows);
+    const gotIdSet = new Set(gotIds);
     for (const id of new Set([...wantIds, ...gotIds])) {
-      const w = want.rows.filter(r => idOf(r) === id); const g = got.rows.filter(r => idOf(r) === id);
+      const w = wantBy.get(id) ?? []; const g = gotBy.get(id) ?? [];
       add({ feature: 'file-rows', caseId: `${caseId} ${id}`, expectedProblem: w.length > 0, actualProblem: g.length > 0, expected: w.length, actual: g.length });
       if (w.length && g.length) add({ feature: 'file-values', caseId: `${caseId} ${id}`, expectedProblem: null, actualProblem: null, expected: w, actual: g });
     }
@@ -165,7 +180,7 @@ function compare(out: Check[], ds: Dataset, run: DatasetRun, e: ExpectedDataset,
       const listing = e.market[mp]!.listings.find(l => l.match === b.barcode);
       if (!listing) continue;
       const listedId = mp === 'talabat' ? listing.id : ref.refBarcode(listing.id);
-      add({ feature: 'blocked-ignored', caseId: `${caseId} ${b.barcode} not in file`, expectedProblem: false, actualProblem: gotIds.includes(listedId), expected: false, actual: gotIds.includes(listedId) });
+      add({ feature: 'blocked-ignored', caseId: `${caseId} ${b.barcode} not in file`, expectedProblem: false, actualProblem: gotIdSet.has(listedId), expected: false, actual: gotIdSet.has(listedId) });
     }
   }
 }
@@ -179,7 +194,7 @@ function withConfig<T>(over: Partial<typeof ref.REF_CONFIG>, fn: () => T): T {
 function judge(ds: Dataset, run: DatasetRun, files: Map<string, GeneratedOutcome>) {
   const primary: Check[] = [];
   compare(primary, ds, run, computeExpected(ds, run.now, run.enabledWithoutFile), files);
-  checks.push(...primary);
+  for (const c of primary) checks.push(c); // no spread: the large store gives >100,000 checks
   const failed = failures(primary);
   if (!failed.length) return;
   const id = (c: Check) => `${c.feature}|${c.caseId}`;
@@ -226,8 +241,9 @@ describe('Step 4: accuracy of the real pipeline against the reference calculator
         const want = expectedFile(e, mp, 'stock_price', 'mismatches');
         const idOf = (row: unknown[]) => (mp === 'talabat' ? String(row[0] ?? '').trim() : ref.refBarcode(row[0]));
         const after = await p.roundTrip(run, mp, e.market[mp]!.sourceRows, e.market[mp]!.identifiers, got, idOf);
+        const afterBy = new Map(after.recon.filter(x => x.marketplaceId === mp).map(x => [x.barcode, x] as const));
         for (const productKey of want.selectedKeys) {
-          const r = after.recon.find(x => x.barcode === productKey && x.marketplaceId === mp);
+          const r = afterBy.get(productKey);
           const remaining = r ? [r.priceMismatch && r.status !== 'missing_from_erp' ? 'price' : null, r.stockIssue].filter(Boolean) : ['no recon row'];
           checks.push({ feature: 'round-trip', dataset: ds.name, caseId: `${mp} ${productKey}`, expectedProblem: false, actualProblem: remaining.length > 0, expected: [], actual: remaining });
         }
@@ -259,7 +275,7 @@ describe('Step 4: accuracy of the real pipeline against the reference calculator
 
   // One assertion per feature, after every dataset ran: every disagreement must be explained by a listed finding.
   const FEATURES = ['erp-row-validation', 'barcode-normalisation', 'catalogue-fields', 'names', 'marketplace-row-validation', 'matching', 'recon-row-present', 'recon-status',
-    'expected-price', 'availability', 'stock-issue', 'price-mismatch', 'blocked-ignored', 'stale', 'summary-counts', 'file-blocking', 'file-header', 'file-row-order',
+    'expected-price', 'availability', 'stock-issue', 'price-mismatch', 'price-mismatch-vs-erp', 'blocked-ignored', 'stale', 'summary-counts', 'file-blocking', 'file-header', 'file-row-order',
     'file-rows', 'file-values', 'round-trip', 'upload-rejection', 'tenant-isolation'];
   for (const feature of FEATURES) {
     it(`${feature}: every disagreement with the reference is a listed finding`, () => {

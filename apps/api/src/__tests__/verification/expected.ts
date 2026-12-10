@@ -149,8 +149,12 @@ export type ExpectedFile = { blocked: boolean; empty: boolean; header: unknown[]
 
 const isNumberCell = (c: Cell) => typeof c === 'number' || (c !== null && typeof c === 'object');
 
-/** R21-R24 for one marketplace, kind and scope, reference = marketplace. */
-export function expectedFile(e: ExpectedDataset, mp: MarketplaceId, kind: ref.FileKind, scope: 'mismatches' | 'all'): ExpectedFile {
+/**
+ * R21-R24 for one marketplace, kind and scope. R14: with reference = erp the expected price is the ERP price and the
+ * mismatch flag is the ERP one; availability is the same (no catalogue stock edits in these datasets, ADR 017).
+ */
+export function expectedFile(e0: ExpectedDataset, mp: MarketplaceId, kind: ref.FileKind, scope: 'mismatches' | 'all', reference: 'marketplace' | 'erp' = 'marketplace'): ExpectedFile {
+  const e = reference === 'marketplace' ? e0 : { ...e0, recon: e0.recon.map(r => ({ ...r, expectedFils: r.erpFils, priceMismatch: r.priceMismatchVsErp })) };
   const m = e.market[mp]!;
   const headerCells = m.headers.map(h => ref.refSafeCell(h));
   const priceCol = mp === 'talabat' ? 2 : 3;
@@ -159,8 +163,9 @@ export function expectedFile(e: ExpectedDataset, mp: MarketplaceId, kind: ref.Fi
   const blocked = m.sourceRows.some(r => typeof r[availCol] === 'number');
   const rows = e.recon.filter(r => r.marketplaceId === mp && ref.refSelected(r, kind, scope));
   const byId = new Map<string, ref.ExpectedRecon>();
+  const listingOf = new Map(m.listings.map(x => [x.match, x] as const)); // linear: 50,000-row stores
   for (const r of rows) {
-    const l = m.listings.find(x => x.match === r.productKey)!;
+    const l = listingOf.get(r.productKey)!;
     byId.set(mp === 'talabat' ? l.id : ref.refBarcode(l.id), r);
   }
   const out: unknown[][] = [];

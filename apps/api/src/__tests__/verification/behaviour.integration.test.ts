@@ -227,13 +227,15 @@ describe('tenant isolation: every read endpoint and the by-id writes', () => {
     const invitation = await h.request('POST', '/api/team/invitations', B.store, B.store.owner, { role: 'analyst', email: 'iso@vtwin.test' });
     const bInvitation = invitation.json().data.id as string;
     const bCategory = (await prisma.category.create({ data: { tenantId: tB, nameEn: `${ISOLATION_MARKER} category` } })).id;
+    const bJob = [...h.generatedFiles.jobs.entries()].find(([, j]) => j.tenantId === tB)?.[0];
+    expect(bJob).toBeDefined();
     const needles = [tB, ISOLATION_MARKER, ...Object.values(bIds).flat(), bInvitation, bCategory];
     const bFor = (path: string, name: string) => {
       if (name === 'marketplaceId') return 'talabat';
       if (name === 'source') return 'erp';
       if (name === 'productId' || path.startsWith('/api/products/')) return bIds.product[0]!;
       if (path.startsWith('/api/uploads/')) return bIds.upload[0]!;
-      if (path.startsWith('/api/generated-files/jobs')) return 'not-in-this-tenant';
+      if (path.startsWith('/api/generated-files/jobs')) return bJob!;
       if (path.startsWith('/api/generated-files/')) return bIds.file[0]!;
       if (path.startsWith('/api/team/invitations')) return bInvitation;
       if (path.startsWith('/api/team/members')) return bIds.user[0]!;
