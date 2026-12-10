@@ -11,7 +11,8 @@ export type ProductTabCounts = Record<ProductTab | 'blocked', number>;
 /**
  * The catalogue list's marketplace filter. Selects exactly the products core marketplaceComparison classifies as
  * `status` (change both together): in_sync = listed + recon in_sync; mismatch = listed + (recon mismatch, or
- * missing_from_erp with a stock issue); not_in_file = not listed. Columns are those of `reference`.
+ * missing_from_erp with a stock issue); not_in_file = not listed; not_listed = recon not_listed (the Dashboard's
+ * "Missing products"). Columns are those of `reference`.
  */
 export interface ProductMarketplaceFilter {
   marketplaceId: string;
@@ -91,6 +92,10 @@ function marketplaceWhere(m: ProductMarketplaceFilter): Prisma.ProductWhereInput
   const listed: Prisma.ProductWhereInput = { listings: { some: { marketplaceId: m.marketplaceId } } };
   if (m.status === 'not_in_file') return { listings: { none: { marketplaceId: m.marketplaceId } } };
   const erp = m.reference === 'erp';
+  // Exactly the Dashboard's "Missing products" count (recon_summaries.not_listed, counted from the same stored rows).
+  if (m.status === 'not_listed') {
+    return { reconRows: { some: { marketplaceId: m.marketplaceId, ...(erp ? { statusVsErp: 'not_listed' } : { status: 'not_listed' }) } } };
+  }
   const recon: Prisma.ReconRowWhereInput = m.status === 'in_sync'
     ? (erp ? { statusVsErp: 'in_sync' } : { status: 'in_sync' })
     : erp
