@@ -2,10 +2,8 @@ import { afterAll, beforeAll, describe, expect, it } from '@jest/globals';
 import { randomUUID } from 'node:crypto';
 import { mkdirSync, writeFileSync } from 'node:fs';
 import ExcelJS from 'exceljs';
-import { generate as totp } from 'otplib';
-import { createHarness, password, testServices, type Harness, type Session, type Store } from '../harness.js';
+import { createHarness, testServices, type Harness, type Session } from '../harness.js';
 import { buildApp } from '../../app.js';
-import { AuthService } from '../../auth/auth.service.js';
 import { processUpload } from '../../../../worker/src/process-upload.js';
 import { applyUpload } from '../../../../worker/src/apply-upload.js';
 import { recomputeRecon } from '../../../../worker/src/recompute-recon.js';
@@ -182,7 +180,12 @@ describe('permissions: every endpoint x every role', () => {
     const matrix: Record<string, Record<string, number>> = {};
     const tooPermissive: string[] = [];
     for (const role of Object.keys(sessions)) for (const r of all) {
-      if (r.path.startsWith('/api/auth/') && role !== 'unauthenticated') continue; // auth self-service is session-scoped, tested elsewhere
+      // Auth and the user's own account (/api/account/*, ADR 021: any signed-in role) are session-scoped self-service, tested
+      // in auth-otp/auth-team. Calling them here would also sign out the shared test sessions (POST /api/account/sessions/revoke-all).
+      if ((r.path.startsWith('/api/auth/') || r.path.startsWith('/api/account/')) && role !== 'unauthenticated') continue;
+      // "Sign out the whole store" (ADR 021) works for the Owner and would end every shared session of store A; its Owner
+      // case is covered in auth-otp. The other roles are still swept: they must be refused, which signs nobody out.
+      if (role === 'owner' && `${r.method} ${r.path}` === 'POST /api/team/sessions/revoke-all') continue;
       const res = await h.request(r.method as 'GET', fill(r.path), A.store, sessions[role], r.method === 'GET' || r.method === 'DELETE' ? undefined : {});
       (matrix[`${r.method} ${r.path}`] ??= {})[role] = res.statusCode;
       const why = docsForbid(role, r);
@@ -192,14 +195,6 @@ describe('permissions: every endpoint x every role', () => {
     results.permissions = { endpoints: Object.keys(matrix).length, matrix, tooPermissive };
     expect(tooPermissive).toEqual([]);
   }, 300_000);
-
-  it('the security policy is Owner-only, even for an Admin', async () => {
-    const settings = (await h.request('GET', '/api/settings', A.store, A.store.owner)).json().data;
-    const body = { expectedRevision: settings.revision, security: { mfaRequiredForAll: settings.security.mfaRequiredForAll } };
-    const asAdmin = await h.request('PUT', '/api/settings', A.store, admin, body);
-    results.securityPolicyOwnerOnly = { admin: asAdmin.statusCode };
-    expect(asAdmin.statusCode).toBe(403);
-  });
 
   // BUG-3: analystCanExport only gates 'reports.export', which no endpoint checks (packages/core/src/roles.ts:85).
   it.failing('BUG-3: analystCanExport = false stops the Analyst downloading a generated file (docs 01-product-overview: export only if the Owner allows it)', async () => {
@@ -324,39 +319,21 @@ describe('security', () => {
     expect(statuses.length).toBeLessThanOrEqual(21);
   });
 
-  it('MFA: an Owner who has not finished MFA gets no business API, and a full session needs the TOTP step', async () => {
-    const service = new AuthService(h.fixture.database, h.config);
-    const result = await service.provision({ name: 'vmfa', slug: 'vmfa', hostname: 'vmfa.localhost', ownerEmail: 'owner@vmfa.test' });
-    const store = { id: result.tenantId, hostname: 'vmfa.localhost' } as Store;
-    const message = await h.fixture.prisma.emailOutbox.findFirstOrThrow({ where: { dedupeKey: { startsWith: 'invitation:' + result.invitationId } } });
-    const { unseal } = await import('../../../../../packages/shared/src/security.js');
-    const token = (await unseal<{ text: string }>(message.sealedMessage, h.config.AUTH_SECRET)).text.match(/#token=([A-Za-z0-9_-]+)/)![1]!;
-    const pending = h.sessionFrom(await h.request('POST', '/api/auth/invitations/accept', store, undefined, { token, name: 'Owner', password }));
-    const probes = await Promise.all(['/api/products', '/api/recon/summary', '/api/settings', '/api/uploads'].map(u => h.request('GET', u, store, pending).then(r => r.statusCode)));
-    const setup = await h.request('POST', '/api/auth/mfa/setup', store, pending, { password });
-    const secret = new URL(setup.json().data.totpUri).searchParams.get('secret')!;
-    const wrongCode = await h.request('POST', '/api/auth/mfa/verify', store, pending, { code: '000000' });
-    const full = h.sessionFrom(await h.request('POST', '/api/auth/mfa/verify', store, pending, { code: await totp({ secret }) }));
-    const afterMfa = await h.request('GET', '/api/products', store, full);
-    const oldPendingAfter = await h.request('GET', '/api/products', store, pending);
-    results.mfa = { pendingProbes: probes, wrongCode: wrongCode.statusCode, afterMfa: afterMfa.statusCode, pendingSessionAfterMfa: oldPendingAfter.statusCode };
-    expect(probes.every(s => s === 401 || s === 403)).toBe(true);
-    expect(wrongCode.statusCode).toBe(401);
-    expect(afterMfa.statusCode).toBe(200);
-  });
-
-  it('session expiry: an expired session and an idle session are refused', async () => {
+  // ADR 021: the idle limit is SESSION_IDLE_DAYS (7 by default), the hard limit 20 days; they replaced the 30-minute idle limit.
+  it('session expiry: an expired session and one idle past the idle limit are refused; a short idle is not', async () => {
     const user = await h.member(A.store, 'analyst');
     const ok = await h.request('GET', '/api/products', A.store, user);
     const row = await h.fixture.prisma.session.findFirstOrThrow({ where: { tenantId: A.store.id }, orderBy: { createdAt: 'desc' } });
     await h.fixture.prisma.session.update({ where: { id: row.id }, data: { lastSeenAt: new Date(Date.now() - 31 * 60_000) } });
+    const shortIdle = await h.request('GET', '/api/products', A.store, user);
+    await h.fixture.prisma.session.update({ where: { id: row.id }, data: { lastSeenAt: new Date(Date.now() - h.config.SESSION_IDLE_DAYS * 86_400_000 - 60_000) } });
     const idle = await h.request('GET', '/api/products', A.store, user);
     const user2 = await h.member(A.store, 'analyst');
     const row2 = await h.fixture.prisma.session.findFirstOrThrow({ where: { tenantId: A.store.id }, orderBy: { createdAt: 'desc' } });
     await h.fixture.prisma.session.update({ where: { id: row2.id }, data: { createdAt: new Date(Date.now() - 2 * 3_600_000), expiresAt: new Date(Date.now() - 1000) } });
     const expired = await h.request('GET', '/api/products', A.store, user2);
-    results.sessionExpiry = { fresh: ok.statusCode, idle31min: idle.statusCode, expired: expired.statusCode };
-    expect(ok.statusCode).toBe(200);
+    results.sessionExpiry = { fresh: ok.statusCode, idle31min: shortIdle.statusCode, idlePastLimit: idle.statusCode, idleLimitDays: h.config.SESSION_IDLE_DAYS, expired: expired.statusCode };
+    expect([ok.statusCode, shortIdle.statusCode]).toEqual([200, 200]);
     expect([idle.statusCode, expired.statusCode]).toEqual([401, 401]);
   });
 

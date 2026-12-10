@@ -4,6 +4,14 @@ Date: 19 November 2026. Branch `test/full-verification` (from `main` at `7b7aab9
 
 This report is built step by step; each step is one commit.
 
+> **Update, 10 December 2026 (merged into `main`).** The results below are as measured on 19 November. Since then ADR 021
+> removed the authenticator app and changed sessions, so three behaviour checks were updated: the TOTP sign-in check and
+> the Owner-only `mfaRequiredForAll` check were removed with the features (the emailed code is covered by
+> `auth-otp.integration.test.ts`; an Admin may now change `analystCanExport`); session expiry now checks the 7-day idle
+> limit (`SESSION_IDLE_DAYS`) instead of 31 minutes, and that a 31-minute idle session stays signed in. The permissions
+> sweep skips the signed-in user's own `/api/account/*` routes and the Owner's store-wide sign-out
+> (`POST /api/team/sessions/revoke-all`), both covered in the auth tests, since calling them ends the shared test sessions.
+
 ## Step 1: Baseline
 
 Environment: Windows 11, Node **24.22.2** (portable, checksum-verified; the machine's own Node 22.23.1 is below the
