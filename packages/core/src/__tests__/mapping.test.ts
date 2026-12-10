@@ -188,6 +188,8 @@ describe('mapRows validation', () => {
     const r = mapRows('erp', rows, fields);
     expect(r.errors).toEqual([]);
     expect(r.erpRows.map((x) => [x.stock, x.negativeStockClamped])).toEqual([[0, true], [0, true], [0, true], [0, undefined]]);
+    // the ERP's own value is kept for the negative inventory (a fraction below 0 counts as -1)
+    expect(r.erpRows.map((x) => x.negativeStock)).toEqual([-2, -30, -1, undefined]);
   });
   it('a negative or non-numeric cost keeps the row valid with cost unknown; zero and empty cost are fine', () => {
     const f = { ...fields, cost: 'cost' };

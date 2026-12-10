@@ -175,6 +175,31 @@ export class CatalogueStockRepository {
     return rows.map(r => r.productId);
   }
 
+  // ── Negative inventory (migration 202612100001): the ERP's stock was below 0; erp_stock holds 0 ──
+
+  /**
+   * Products whose latest ERP stock was below 0: in the latest ERP file and not blocked (as the conflicts above),
+   * furthest below 0 first. Partial index products_tenant_erp_negative_stock_idx.
+   */
+  private negativeWhere() {
+    return { tenantId: this.tenantId, erpNegativeStock: { not: null }, inLatestErpFile: true, blockedAt: null } satisfies Prisma.ProductWhereInput;
+  }
+  async negativeStock(skip: number, take: number) {
+    const where = this.negativeWhere();
+    const [rows, total] = await Promise.all([
+      this.tx.product.findMany({
+        where, orderBy: [{ erpNegativeStock: 'asc' }, { id: 'asc' }], skip, take,
+        select: {
+          id: true, barcode: true, sku: true, nameEn: true, nameAr: true, status: true, erpStock: true, erpNegativeStock: true, updatedAt: true,
+          stockEdit: { select: { stock: true, erpStockAtEdit: true, state: true } },
+        },
+      }),
+      this.tx.product.count({ where }),
+    ]);
+    return { rows, total };
+  }
+  negativeStockCount() { return this.tx.product.count({ where: this.negativeWhere() }); }
+
   /** An idempotent operation recorded with this key since `since` (its single audit event). */
   operation(action: string, idempotencyKey: string, since: Date) {
     return this.tx.auditEvent.findFirst({

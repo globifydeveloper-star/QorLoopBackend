@@ -53,15 +53,15 @@ export class ReconService {
   summary(ctx: RequestContext, query: z.infer<typeof contracts.reconSummaryQuery>) {
     return this.auth.authenticated(ctx, { permission: 'recon.view' }, async data => {
       const reference = await referenceFor(data, query.reference);
-      const [rows, stockConflicts, enabled, settings] = await Promise.all([
-        data.recon.summaries(reference), data.stock.conflictCount(), enabledMarketplaceIds(data), data.recon.settings(),
+      const [rows, stockConflicts, negativeStock, enabled, settings] = await Promise.all([
+        data.recon.summaries(reference), data.stock.conflictCount(), data.stock.negativeStockCount(), enabledMarketplaceIds(data), data.recon.settings(),
       ]);
       // the Review card counts (export values): always against the catalogue, live, whatever the reference
       const exportCounts = await data.marketplaceValues.counts(enabled, toFils(settings.priceTolerance));
       const computedAt = rows.reduce<Date | null>((at, r) => (r.computedAt && (!at || r.computedAt > at) ? r.computedAt : at), null);
-      // stockConflicts: the dashboard badge "N stock conflicts" (ADR 017)
+      // stockConflicts: the dashboard badge "N stock conflicts" (ADR 017); negativeStock: the negative inventory card (live)
       return {
-        reference, computedAt, stockConflicts,
+        reference, computedAt, stockConflicts, negativeStock,
         marketplaces: rows.map(({ computedAt: _c, ...r }) => ({ ...r, export: exportCounts.get(r.marketplaceId) ?? { toFix: 0, waitingForExport: 0, pinned: 0, blocked: 0 } })),
       };
     });

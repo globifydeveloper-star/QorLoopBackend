@@ -36,7 +36,7 @@ function recordingTx() {
 
 const product = (i: number): ProductWrite => ({
   id: randomUUID(), sku: `SKU-${i}`, nameEn: `Product ${i}`, nameAr: null, brand: 'Brand', erpCategory: 'Dairy',
-  erpPrice: 1.5, costPrice: 1, erpStock: i, erpActive: true, inLatestErpFile: true,
+  erpPrice: 1.5, costPrice: 1, erpStock: i, erpNegativeStock: null, erpActive: true, inLatestErpFile: true,
 });
 
 describe('bulk statements stay under the Postgres bind-parameter limit', () => {

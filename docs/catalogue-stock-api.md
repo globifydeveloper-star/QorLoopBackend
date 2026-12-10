@@ -99,6 +99,29 @@ type Response = { data: {
 
 Returns `{ data: { count: number } }`, the dashboard badge "N stock conflicts". The same number is `stockConflicts` in `GET /api/recon/summary`.
 
+## Negative inventory
+
+When an ERP row has a stock below 0 (the ERP sold more than it had), the product is still stored with `erpStock: 0`. Recon, availability, the catalogue stock and the generated files don't change. The ERP's own value is kept in `products.erp_negative_stock` (migration `202612100001_erp_negative_stock`). Every ERP apply that maps the stock column sets or clears it. A product counts while its latest ERP stock was below 0, it is in the latest ERP file and it is not blocked. Products last applied before the migration show up after their next ERP upload.
+
+### GET /api/catalogue/stock/negative?page&pageSize
+
+`products.view`. `pageSize` is 1-200 (default 50).
+
+```ts
+type Response = { data: {
+  page: number; pageSize: number; total: number;
+  rows: { productId: string; barcode: string; sku: string | null; nameEn: string; nameAr: string | null; status: string;
+          erpNegativeStock: number;          // what the ERP reported, below 0
+          erpStock: number;                  // 0
+          catalogueStock: number; source: 'erp' | 'owner'; conflict: object | null;   // as GET /api/products/:id/stock
+          updatedAt: string }[];             // furthest below 0 first
+} };
+```
+
+### GET /api/catalogue/stock/negative/count
+
+Returns `{ data: { count: number } }`, the number on the dashboard's negative inventory card. The same number is `negativeStock` in `GET /api/recon/summary`. Clicking the card opens the list above.
+
 ## One product
 
 ### GET /api/products/:id/stock
@@ -174,7 +197,7 @@ type Apply = { data: Applied & Counts };
 - `catalogueAvailable`, next to `erpAvailable`;
 - `stockIssueVsCatalogue` and `stockIssueVsErp`.
 
-`stockIssue`, the `type=stock` filter and the urgency order now follow the requested reference. `GET /api/recon/summary` also has `stockConflicts`, and its `stock` count follows the reference.
+`stockIssue`, the `type=stock` filter and the urgency order now follow the requested reference. `GET /api/recon/summary` also has `stockConflicts` and `negativeStock` (see Negative inventory), and its `stock` count follows the reference.
 
 ## Read-only checks (PowerShell 5.1)
 
