@@ -255,6 +255,25 @@ describe('bulk price changes: preview', () => {
     expect((await preview({ marketplaceId: 'talabat', selection: all, action: { type: 'set_fixed', price: 6 } })).previewToken).toBe(p.previewToken);
   });
 
+  it('warnAbovePercent flags the changes that move a price by more than that percent; apply does not take it', async () => {
+    const body = { marketplaceId: 'talabat', selection: all, action: { type: 'set_fixed', price: 6 } };
+    const plain = await preview(body);
+    expect(plain.threshold).toBeUndefined();
+    expect(plain.rows.map((r: Record<string, unknown>) => [r.nameEn, r.percentChange])).toEqual([
+      ['A Milk', 36.36], ['B Laban', 36.36], ['C Bread', 166.67], ['E Eggs', 100],
+    ]);
+    // 4.40 -> 6 is +36.36 %: over 36, not over 40; the bread (+166.67 %) is the largest move
+    const p = await preview({ ...body, warnAbovePercent: 40 });
+    expect(p.threshold).toMatchObject({ percent: 40, count: 2, increases: 2, decreases: 0 });
+    expect(p.threshold.rows.map((r: Record<string, unknown>) => r.nameEn)).toEqual(['C Bread', 'E Eggs']);
+    expect((await preview({ ...body, warnAbovePercent: 36 })).threshold.count).toBe(4);
+    expect((await preview({ ...body, warnAbovePercent: 1000 })).threshold).toMatchObject({ count: 0, rows: [] });
+    // the warning is not part of the change: same token
+    expect(p.previewToken).toBe(plain.previewToken);
+    for (const bad of [0, -5, 1000.5, 1.2345, '20']) expect((await bulk('preview', manager, { ...body, warnAbovePercent: bad })).statusCode).toBe(400);
+    expect((await bulk('apply', manager, { ...body, warnAbovePercent: 40, idempotencyKey: randomUUID() })).statusCode).toBe(400);
+  });
+
   it('explicit ids: percent with rounding; unknown, other-store and inactive ids are blocked with reasons', async () => {
     const p = await preview({
       marketplaceId: 'talabat', action: { type: 'increase_percent', percent: 5, rounding: '0.25' },

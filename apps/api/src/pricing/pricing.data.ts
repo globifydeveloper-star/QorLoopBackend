@@ -6,6 +6,7 @@ import {
 } from '../../../../packages/core/src/pricing.js';
 import { enabledMarketplaces } from '../../../../packages/core/src/recon/compute.js';
 import { offerView, type OfferView } from '../../../../packages/core/src/bulk-offers.js';
+import { BULK_WARN_PERCENT_DEFAULT } from '../../../../packages/core/src/price-change.js';
 
 /**
  * The offer fields of a list row (product list, Review): the price without the offer (on `marketplace` when given,
@@ -31,6 +32,8 @@ const asRule = (mode: string, value: Decimalish): PriceRule => ({ mode: mode as 
 
 export const DEFAULT_PRICING = {
   defaultRuleMode: 'same', defaultRuleValue: 0, rounding: 'exact' as RoundingOption, perMarketplaceEnabled: false, compareReferenceDefault: 'marketplace',
+  /** No settings row yet: the column's own default. */
+  bulkWarnPercent: BULK_WARN_PERCENT_DEFAULT as number | null,
 };
 
 /** Settings and every tenant-level rule, read once per request (the recon worker reads the same snapshot). */

@@ -98,6 +98,24 @@ describe('pricing settings', () => {
     expect(await events(a, 'pricing.settings_changed')).toHaveLength(before);
   });
 
+  it('the bulk price-change warning: 20 % until changed, set or turned off (null) with an event, no recompute', async () => {
+    expect((await get('/api/pricing/settings', b.owner, b)).json().data.bulkWarnPercent).toBe(20); // no settings row yet
+    expect((await get('/api/pricing/settings', analyst)).json().data.bulkWarnPercent).toBe(20);
+    const before = (await events(a, 'pricing.settings_changed')).length;
+    const calls = await reconCalls(async () => {
+      const r = await put('/api/pricing/settings', manager, { bulkWarnPercent: 35.5 });
+      expect([r.statusCode, r.json().data.bulkWarnPercent]).toEqual([200, 35.5]);
+    });
+    expect(calls).toEqual([]);
+    expect((await get('/api/pricing/settings', analyst)).json().data).toMatchObject({ bulkWarnPercent: 35.5, rounding: '0.25' });
+    expect((await put('/api/pricing/settings', manager, { bulkWarnPercent: null })).json().data.bulkWarnPercent).toBeNull();
+    const changed = (await events(a, 'pricing.settings_changed')).slice(before).map(e => e.details);
+    expect(changed).toEqual([{ field: 'bulkWarnPercent', old: 20, new: 35.5 }, { field: 'bulkWarnPercent', old: 35.5, new: null }]);
+    for (const bad of [0, -1, 1000.5, 1.2345, '20']) expect((await put('/api/pricing/settings', manager, { bulkWarnPercent: bad })).statusCode).toBe(400);
+    expect((await put('/api/pricing/settings', analyst, { bulkWarnPercent: 10 })).statusCode).toBe(403);
+    expect((await put('/api/pricing/settings', manager, { bulkWarnPercent: 20 })).statusCode).toBe(200);
+  });
+
   it('sets, changes and removes per-marketplace rules with an event each', async () => {
     let r = await put('/api/pricing/settings', manager, {
       perMarketplaceEnabled: true,

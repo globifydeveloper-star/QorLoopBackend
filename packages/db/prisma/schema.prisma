@@ -421,6 +421,8 @@ model PricingSettings {
   rounding                String   @default("exact")
   perMarketplaceEnabled   Boolean  @default(false) @map("per_marketplace_enabled")
   compareReferenceDefault String   @default("marketplace") @map("compare_reference_default")
+  /// Bulk price changes flag a move above this percent (up or down); null = no warning. CHECK (0, 1000] (migration 202612110001)
+  bulkWarnPercent         Decimal? @default(20) @map("bulk_warn_percent") @db.Decimal(7, 3)
   /// erp_markup | adopt | null (not chosen yet); CHECK pricing_settings_price_source_check (migration 202611200001)
   priceSource              String?      @map("price_source")
   priceSourceMarketplaceId String?      @map("price_source_marketplace_id")

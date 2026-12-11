@@ -4,7 +4,7 @@ import type { PriceRule, PricingSettingsSnapshot, ProductPricingInput } from '..
 import {
   BULK_PRICE_LIMIT, PRICE_CHANGE_MAX, PRICE_CHANGE_MAX_FILS,
   bulkBlockMessage, bulkPlanSignature, changeByAmount, changeByPercent, divRoundHalfUp, largestPriceMoves,
-  planBulkPriceChange, priceBoundIssue, roundToStep,
+  movesMoreThan, percentChange, planBulkPriceChange, priceBoundIssue, priceMovesAbove, roundToStep,
   type BulkPriceAction, type BulkPriceContext, type BulkPriceProduct,
 } from '../price-change.js';
 
@@ -184,5 +184,37 @@ describe('bulk plan', () => {
     expect(bulkBlockMessage('no_listing', 'talabat')).toBe('Not listed on Talabat');
     expect(bulkBlockMessage('price_too_high', 'snoonu')).toBe('The new price would be above 100,000 QAR');
     expect(BULK_PRICE_LIMIT).toBe(5000);
+  });
+});
+
+describe('price-change threshold', () => {
+  const move = (productId: string, oldPrice: number, newPrice: number) =>
+    ({ productId, previousRule: null, rule: { mode: 'fixed' as const, value: newPrice }, oldPrice, oldSource: 'default' as const, newPrice, newSource: 'product' as const });
+
+  it('the percent of the old price, 2 decimals, halves away from zero; null from a price of 0', () => {
+    expect(percentChange(10, 12.5)).toBe(25);
+    expect(percentChange(8, 7)).toBe(-12.5);
+    expect(percentChange(3, 3.001)).toBe(0.03); // 0.0333 %
+    expect(percentChange(0.003, 0.004)).toBe(33.33);
+    expect(percentChange(2, 1.99)).toBe(-0.5);
+    expect(percentChange(0, 5)).toBeNull();
+  });
+
+  it('more than the threshold, up or down, exactly in fils: the threshold itself is not over it', () => {
+    expect(movesMoreThan({ oldPrice: 10, newPrice: 12 }, 20)).toBe(false);
+    expect(movesMoreThan({ oldPrice: 10, newPrice: 12.001 }, 20)).toBe(true);
+    expect(movesMoreThan({ oldPrice: 10, newPrice: 8 }, 20)).toBe(false);
+    expect(movesMoreThan({ oldPrice: 10, newPrice: 7.999 }, 20)).toBe(true);
+    expect(movesMoreThan({ oldPrice: 3, newPrice: 3.1 }, 3.333)).toBe(true); // 3.333.. % > 3.333 %
+    expect(movesMoreThan({ oldPrice: 3, newPrice: 3.1 }, 3.334)).toBe(false);
+    expect(movesMoreThan({ oldPrice: 0, newPrice: 1 }, 1000)).toBe(true);
+  });
+
+  it('lists the flagged changes, largest move first, and counts increases and decreases', () => {
+    const changes = [move('a', 10, 11), move('b', 10, 15), move('c', 10, 5), move('d', 0, 2), move('e', 10, 13), move('f', 10, 7)];
+    const over = priceMovesAbove(changes, 20);
+    expect(over.changes.map(c => c.productId)).toEqual(['d', 'b', 'c', 'e', 'f']); // ties (50 %, 30 %) keep list order
+    expect([over.increases, over.decreases]).toEqual([3, 2]);
+    expect(priceMovesAbove(changes, 1000)).toEqual({ changes: [changes[3]], increases: 1, decreases: 0 });
   });
 });

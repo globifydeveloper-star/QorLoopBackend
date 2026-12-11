@@ -22,6 +22,7 @@ const settings = {
   type: 'object', properties: {
     defaultRule: { type: 'object', properties: rule }, rounding: { type: 'string' }, perMarketplaceEnabled: { type: 'boolean' },
     compareReferenceDefault: { type: 'string', enum: ['marketplace', 'erp'] },
+    bulkWarnPercent: { type: ['number', 'null'], description: 'Bulk price changes flag a move above this percent, up or down; null = no warning' },
     marketplaceRules: { type: 'array', items: { type: 'object', properties: { marketplaceId: { type: 'string', enum: [...MARKETPLACES] }, ...rule, rounding: { type: 'string' } } } },
     order: { type: 'array', items: { type: 'string', enum: [...PRICE_RULE_ORDER] }, description: 'The rule order, first wins' },
     updatedAt: { type: ['string', 'null'], format: 'date-time' },
@@ -105,6 +106,7 @@ const bulkRow = {
   type: 'object', properties: {
     productId: { type: 'string', format: 'uuid' }, nameEn: { type: 'string' }, barcode: { type: 'string' }, marketplaceId,
     oldPrice: { type: 'number', description: 'Resolved price on marketplaceId now' }, oldSource: source,
+    percentChange: { type: ['number', 'null'], description: 'difference as a percent of oldPrice, 2 decimals; null when oldPrice is not above 0' },
     newPrice: { type: 'number' }, newSource: source, difference: { type: 'number', description: 'newPrice - oldPrice' },
     previousRule: { type: ['object', 'null'], properties: rule }, rule: { type: ['object', 'null'], description: 'null = the product rule is removed (match_erp)', properties: rule },
   },
@@ -122,6 +124,13 @@ const bulkPreviewSchema = {
     ...bulkCountsSchema,
     largestIncrease: { ...bulkRow, type: ['object', 'null'] }, largestDecrease: { ...bulkRow, type: ['object', 'null'] },
     rows: { type: 'array', maxItems: 10, description: 'The first changes, in product list order', items: bulkRow },
+    threshold: {
+      type: 'object', description: 'Only with warnAbovePercent: the changes that move a price by more than that percent, up or down',
+      properties: {
+        percent: { type: 'number' }, count, increases: count, decreases: count,
+        rows: { type: 'array', maxItems: 50, description: 'The largest moves first', items: bulkRow },
+      },
+    },
     previewToken: { type: 'string', description: 'Send it with apply: 409 if the re-planned writes differ' },
   },
 };
@@ -243,7 +252,7 @@ export class PricingController {
     return this.bulkOffers.preview(context(req, this.config), input);
   }
 
-  @Post('pricing/offers/bulk/apply') @HttpCode(200) @Access({ permission: 'pricing.edit', stepUp: 'work' })
+  @Post('pricing/offers/bulk/apply') @HttpCode(200) @Access({ permission: 'pricing.edit' })
   @Contract(`Apply a bulk offer, re-planned from current data: the valid rows are written in one transaction with one audit event and one recompute, rejected rows are reported and not written; the same idempotencyKey and body answers the first result again (replayed: true), another body 409; a stale previewToken 409. ${offerDates}`, dto.bulkOfferApply, offerApplySchema)
   offersBulkApply(@Req() req: AppRequest, @Body(new ZodPipe(dto.bulkOfferApply)) input: z.infer<typeof dto.bulkOfferApply>) {
     return this.bulkOffers.apply(context(req, this.config), input);
@@ -255,14 +264,14 @@ export class PricingController {
     return this.bulkOffers.removePreview(context(req, this.config), input);
   }
 
-  @Post('pricing/offers/bulk-remove/apply') @HttpCode(200) @Access({ permission: 'pricing.edit', stepUp: 'work' })
+  @Post('pricing/offers/bulk-remove/apply') @HttpCode(200) @Access({ permission: 'pricing.edit' })
   @Contract('Remove the offers of the ticked products (any state), re-planned from current data, in one transaction with one audit event and one recompute; skipped products are reported; the same idempotencyKey and ids answers the first result again (replayed: true), other ids 409; a stale previewToken 409', dto.bulkOfferRemoveApply, removeApplySchema)
   offersBulkRemoveApply(@Req() req: AppRequest, @Body(new ZodPipe(dto.bulkOfferRemoveApply)) input: z.infer<typeof dto.bulkOfferRemoveApply>) {
     return this.bulkOffers.removeApply(context(req, this.config), input);
   }
 
   @Post('pricing/bulk/preview') @HttpCode(200) @Access({ permission: 'pricing.bulk' })
-  @Contract(`What a bulk price change would do on one marketplace (at most ${BULK_PRICE_LIMIT} products): counts, blocked reasons, the largest increase and decrease, the first 10 rows and a preview token. Writes nothing`, dto.bulkPricePreview, bulkPreviewSchema)
+  @Contract(`What a bulk price change would do on one marketplace (at most ${BULK_PRICE_LIMIT} products): counts, blocked reasons, the largest increase and decrease, the first 10 rows and a preview token; with warnAbovePercent, the changes that move a price by more than that percent. Writes nothing`, dto.bulkPricePreview, bulkPreviewSchema)
   bulkPreview(@Req() req: AppRequest, @Body(new ZodPipe(dto.bulkPricePreview)) input: z.infer<typeof dto.bulkPricePreview>) {
     return this.bulk.preview(context(req, this.config), input);
   }

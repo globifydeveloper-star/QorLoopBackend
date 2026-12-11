@@ -9,7 +9,7 @@ const asRule = (mode: string, value: Decimalish): PriceRule => ({ mode: mode as 
 /** A rule as stored: 'same' keeps value 0. */
 export type StoredRule = { mode: string; value: number };
 export type PricingSettingsWrite = Pick<Prisma.PricingSettingsUncheckedCreateInput,
-  'defaultRuleMode' | 'defaultRuleValue' | 'rounding' | 'perMarketplaceEnabled' | 'compareReferenceDefault'>;
+  'defaultRuleMode' | 'defaultRuleValue' | 'rounding' | 'perMarketplaceEnabled' | 'compareReferenceDefault' | 'bulkWarnPercent'>;
 
 /** Product rules per statement of upsertProductRules. */
 export const PRODUCT_RULE_WRITE_BATCH = 5_000;
@@ -27,7 +27,7 @@ export class PricingRepository {
   settings() {
     return this.tx.pricingSettings.findUnique({
       where: { tenantId: this.tenantId },
-      select: { defaultRuleMode: true, defaultRuleValue: true, rounding: true, perMarketplaceEnabled: true, compareReferenceDefault: true, updatedAt: true },
+      select: { defaultRuleMode: true, defaultRuleValue: true, rounding: true, perMarketplaceEnabled: true, compareReferenceDefault: true, bulkWarnPercent: true, updatedAt: true },
     });
   }
   /** How the store sets its prices (null fields: not chosen yet, or no settings row). */
