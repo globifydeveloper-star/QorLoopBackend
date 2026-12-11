@@ -7,7 +7,7 @@ import { ERP_CHANGE_KINDS } from '../../core/src/upload/apply.js';
 import { CONFLICT_CHOICES, STOCK_MAX, STOCK_REASON_MAX } from '../../core/src/catalogue-stock.js';
 import { MARKETPLACE_STATUS_FILTERS, MARKETPLACES_DIFFER } from '../../core/src/products/marketplace-view.js';
 import {
-  BULK_PERCENT_DECREASE_MAX, BULK_PERCENT_INCREASE_MAX, BULK_PRODUCT_IDS_MAX, BULK_ROUNDINGS, PRICE_CHANGE_MAX,
+  BULK_PERCENT_DECREASE_MAX, BULK_PERCENT_INCREASE_MAX, BULK_PRODUCT_IDS_MAX, BULK_ROUNDINGS, BULK_WARN_PERCENT_MAX, PRICE_CHANGE_MAX,
 } from '../../core/src/price-change.js';
 import { BULK_OFFER_ITEMS_MAX } from '../../core/src/bulk-offers.js';
 import { BLOCKED_FILTERS, PRODUCT_BLOCK_IDS_MAX, PRODUCT_BLOCK_REASONS } from '../../core/src/products/blocking.js';
@@ -173,6 +173,8 @@ export const updatePricingSettings = z.object({
   rounding: roundingOption.optional(),
   perMarketplaceEnabled: z.boolean().optional(),
   compareReferenceDefault: z.enum(['marketplace', 'erp']).optional(),
+  /** Bulk price changes flag a move above this percent (up or down); null = no warning. */
+  bulkWarnPercent: threeDecimals(z.number().gt(0).max(BULK_WARN_PERCENT_MAX)).nullable().optional(),
   /** The full set of per-marketplace rules: a marketplace left out loses its rule. */
   marketplaceRules: z.array(marketplacePriceRule).max(MARKETPLACES.length)
     .refine(rules => new Set(rules.map(r => r.marketplaceId)).size === rules.length, 'One rule per marketplace').optional(),
@@ -305,7 +307,14 @@ const bulkShape = {
   selection: bulkSelection,
   action: bulkAction,
 };
-export const bulkPricePreview = z.object(bulkShape).strict();
+export const bulkPricePreview = z.object({
+  ...bulkShape,
+  /**
+   * Preview only (apply does not take it): flag every change that moves a price by more than this percent of its
+   * current price, up or down. Omitted = no flag.
+   */
+  warnAbovePercent: threeDecimals(z.number().gt(0).max(BULK_WARN_PERCENT_MAX)).optional(),
+}).strict();
 export const bulkPriceApply = z.object({
   ...bulkShape,
   /** Chosen by the client once per intended change (a UUID): a repeat with the same key and body applies nothing again. */

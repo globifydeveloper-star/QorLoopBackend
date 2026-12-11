@@ -54,6 +54,8 @@ export function settingsView(p: TenantPricing) {
     rounding: s.rounding,
     perMarketplaceEnabled: s.perMarketplaceEnabled,
     compareReferenceDefault: s.compareReferenceDefault,
+    /** The bulk screens' price-change warning (%); null = no warning. */
+    bulkWarnPercent: s.bulkWarnPercent === null ? null : typeof s.bulkWarnPercent === 'number' ? s.bulkWarnPercent : s.bulkWarnPercent.toNumber(),
     marketplaceRules: p.marketplaceRules.map(r => ({ marketplaceId: r.marketplaceId, ...ruleView(r.mode, r.value), rounding: r.rounding })),
     order: PRICE_RULE_ORDER,
     updatedAt: s.updatedAt,
@@ -103,16 +105,20 @@ export class PricingService {
         rounding: input.rounding ?? before.rounding,
         perMarketplaceEnabled: input.perMarketplaceEnabled ?? before.perMarketplaceEnabled,
         compareReferenceDefault: input.compareReferenceDefault ?? before.compareReferenceDefault,
+        bulkWarnPercent: input.bulkWarnPercent === undefined ? before.bulkWarnPercent : input.bulkWarnPercent,
       };
-      const fields = (['defaultRule', 'rounding', 'perMarketplaceEnabled', 'compareReferenceDefault'] as const)
+      const fields = (['defaultRule', 'rounding', 'perMarketplaceEnabled', 'compareReferenceDefault', 'bulkWarnPercent'] as const)
         .filter(f => JSON.stringify(next[f]) !== JSON.stringify(before[f]));
       if (fields.length) {
         await data.pricing.saveSettings({
           defaultRuleMode: next.defaultRule.mode, defaultRuleValue: 'value' in next.defaultRule ? next.defaultRule.value : 0,
           rounding: next.rounding, perMarketplaceEnabled: next.perMarketplaceEnabled, compareReferenceDefault: next.compareReferenceDefault,
+          bulkWarnPercent: next.bulkWarnPercent,
         });
         for (const field of fields) await data.event('pricing.settings_changed', actor, null, requestId, { field, old: before[field], new: next[field] });
       }
+      // The warning threshold changes no price: it alone asks for no recompute.
+      const priced = fields.filter(f => f !== 'bulkWarnPercent');
 
       let rulesChanged = 0;
       if (input.marketplaceRules) {
@@ -134,7 +140,7 @@ export class PricingService {
           rulesChanged++;
         }
       }
-      return { result: settingsView(await loadPricing(data)), changed: fields.length + rulesChanged > 0 };
+      return { result: settingsView(await loadPricing(data)), changed: priced.length + rulesChanged > 0 };
   }
 
   categoryRules(ctx: RequestContext) {

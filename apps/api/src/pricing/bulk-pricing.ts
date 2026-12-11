@@ -8,14 +8,18 @@ import { toFils, toQar } from '../../../../packages/core/src/money.js';
 import type { PriceRule } from '../../../../packages/core/src/pricing.js';
 import {
   BULK_BLOCK_REASONS, BULK_PRICE_LIMIT, MARKETPLACE_LABELS,
-  bulkBlockMessage, bulkPlanSignature, largestPriceMoves, planBulkPriceChange,
+  bulkBlockMessage, bulkPlanSignature, largestPriceMoves, percentChange, planBulkPriceChange, priceMovesAbove,
   type BulkPriceChange, type BulkPricePlan,
 } from '../../../../packages/core/src/price-change.js';
 import { searchFilter } from '../products/products.service.js';
 import { enabledMarketplaceIds, loadPricing, productInputs, ruleView } from './pricing.data.js';
 
-export type BulkInput = z.infer<typeof contracts.bulkPricePreview>;
+/** The change itself (preview and apply); the preview's own warnAbovePercent is read only by bulkPreview. */
+export type BulkInput = Omit<z.infer<typeof contracts.bulkPricePreview>, 'warnAbovePercent'>;
+export type BulkPreviewInput = z.infer<typeof contracts.bulkPricePreview>;
 export const BULK_PREVIEW_ROWS = 10;
+/** Rows of the threshold warning (the largest moves first); its counts cover every flagged product. */
+export const BULK_THRESHOLD_ROWS = 50;
 
 const invalid = (path: string, message: string) => new BadRequestException({ message: 'Validation failed', details: [{ path, message }] });
 const count = (n: number) => n.toLocaleString('en-US');
@@ -99,15 +103,22 @@ export function bulkCounts(planned: PlannedBulk, marketplaceId: MarketplaceId) {
   };
 }
 
-/** Counts, the largest increase and decrease, the first rows with names and barcodes, and the token; reads only. */
-export function bulkPreview(input: BulkInput, planned: PlannedBulk) {
+/**
+ * Counts, the largest increase and decrease, the first rows with names and barcodes, and the token; reads only. With
+ * warnAbovePercent, `threshold` counts the changes that move a price by more than that percent (up or down) and lists
+ * the largest of them.
+ */
+export function bulkPreview(input: BulkPreviewInput, planned: PlannedBulk) {
   const { plan, labels, reference } = planned;
   const row = (c: BulkPriceChange) => ({
     productId: c.productId, ...(labels.get(c.productId) ?? { nameEn: '', barcode: '' }), marketplaceId: input.marketplaceId,
     oldPrice: c.oldPrice, oldSource: c.oldSource, newPrice: c.newPrice, newSource: c.newSource,
-    difference: toQar(toFils(c.newPrice) - toFils(c.oldPrice)), previousRule: rule(c.previousRule), rule: rule(c.rule),
+    difference: toQar(toFils(c.newPrice) - toFils(c.oldPrice)), percentChange: percentChange(c.oldPrice, c.newPrice),
+    previousRule: rule(c.previousRule), rule: rule(c.rule),
   });
   const { increase, decrease } = largestPriceMoves(plan.changes);
+  const percent = input.warnAbovePercent;
+  const over = percent === undefined ? null : priceMovesAbove(plan.changes, percent);
   return {
     marketplaceId: input.marketplaceId, action: input.action, selection: input.selection, ...(reference ? { reference } : {}),
     limit: BULK_PRICE_LIMIT,
@@ -115,6 +126,12 @@ export function bulkPreview(input: BulkInput, planned: PlannedBulk) {
     largestIncrease: increase ? row(increase) : null,
     largestDecrease: decrease ? row(decrease) : null,
     rows: plan.changes.slice(0, BULK_PREVIEW_ROWS).map(row),
+    ...(over ? {
+      threshold: {
+        percent, count: over.changes.length, increases: over.increases, decreases: over.decreases,
+        rows: over.changes.slice(0, BULK_THRESHOLD_ROWS).map(row),
+      },
+    } : {}),
     previewToken: previewToken(plan),
   };
 }

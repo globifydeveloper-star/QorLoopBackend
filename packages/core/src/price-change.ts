@@ -263,6 +263,47 @@ export function largestPriceMoves(changes: readonly BulkPriceChange[]) {
   return { increase, decrease };
 }
 
+// ───────── Price-change threshold (the preview's warning, chosen by the user) ─────────
+
+/** The highest warning threshold (%): the same as the largest percent increase. */
+export const BULK_WARN_PERCENT_MAX = BULK_PERCENT_INCREASE_MAX;
+/** The store's warning threshold until it chooses one (pricing_settings.bulk_warn_percent's column default). */
+export const BULK_WARN_PERCENT_DEFAULT = 20;
+
+/**
+ * The change as a percent of the old price, 2 decimals, halves away from zero (+25, -12.5); null when the old price is
+ * not above 0 (no percent to speak of).
+ */
+export function percentChange(oldPrice: number, newPrice: number): number | null {
+  const from = BigInt(toFils(oldPrice));
+  if (from <= 0n) return null;
+  return Number(divRoundHalfUp((BigInt(toFils(newPrice)) - from) * 10_000n, from)) / 100;
+}
+
+/**
+ * Whether the price moves by MORE than `percent` % of the old price, up or down; exact in fils (no float edge: a move
+ * of exactly the threshold is not over it). An old price of 0 or less always counts: any move from it is unbounded.
+ */
+export function movesMoreThan(c: Pick<BulkPriceChange, 'oldPrice' | 'newPrice'>, percent: number): boolean {
+  const from = BigInt(toFils(c.oldPrice));
+  const d = BigInt(toFils(c.newPrice)) - from;
+  if (from <= 0n) return d !== 0n;
+  const move = d < 0n ? -d : d;
+  return move * 100_000n > BigInt(Math.round(percent * 1000)) * from;
+}
+
+/**
+ * The changes that move a price by more than `percent` %, largest move first (by percent; an old price of 0 first;
+ * ties keep list order), with how many go up and down.
+ */
+export function priceMovesAbove(changes: readonly BulkPriceChange[], percent: number) {
+  const over = changes.filter(c => movesMoreThan(c, percent));
+  const size = (c: BulkPriceChange) => { const p = percentChange(c.oldPrice, c.newPrice); return p === null ? Infinity : Math.abs(p); };
+  const sorted = over.map((c, i) => ({ c, i, s: size(c) })).sort((x, y) => y.s - x.s || x.i - y.i).map(x => x.c);
+  const increases = over.filter(c => toFils(c.newPrice) > toFils(c.oldPrice)).length;
+  return { changes: sorted, increases, decreases: over.length - increases };
+}
+
 const ruleKey = (r: PriceRule | null) => (r ? `${r.mode}:${toFils(r.value)}` : '-');
 /**
  * The write set as one canonical string (sorted by product): what the API hashes into the preview token, so an apply
