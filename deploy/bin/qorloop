@@ -8,14 +8,16 @@
 #   qorloop provision <slug> --name N --owner-email E [--marketplaces a,b]
 #                                            create the store, pin TENANT_ID, send the Owner invitation
 #   qorloop deploy <slug> <api-sha> <web-sha> backup, migrate, swap, health-check; rolls back on failure
-#   qorloop deploy-all <api-sha> <web-sha>   deploy every client in turn; stops at the first failure
-#   qorloop release api|web <sha>            stdin: git archive; build and deploy one component to every client
+#   qorloop deploy-all <api-sha> <web-sha>   deploy every live client in turn; stops at the first failure
+#   qorloop release api|web <sha> [prod|uat] stdin: git archive; build and deploy one component to that channel (default prod)
+#   qorloop set-channel <slug> prod|uat      uat = test store, updated from branch uat; prod = live store (the default)
 #   qorloop backup <slug>|all                database dump + storage archive, with retention
 #   qorloop status | clients | logs <slug> [service] | dc <slug> <compose args...>
 set -euo pipefail
 
 ROOT=/opt/qorloop
 DEPLOY=$ROOT/deploy
+DEPLOY_UAT=$ROOT/deploy-uat # compose files of the last uat release, used only by uat stores
 CLIENTS=$ROOT/clients
 BACKUPS=$ROOT/backups
 SECRETS=$ROOT/secrets
@@ -27,10 +29,13 @@ log() { echo "[$(date -u +%FT%TZ)] $*"; }
 lock() { exec 9>"$ROOT/.lock"; flock -w 1800 9 || die "another operation holds the lock"; }
 valid_slug() { [[ $1 =~ ^[a-z][a-z0-9-]{1,61}[a-z0-9]$ ]] || die "invalid slug: $1"; }
 need_client() { valid_slug "$1"; [[ -f $CLIENTS/$1/stack.env ]] || die "no client $1"; }
+valid_channel() { [[ $1 == prod || $1 == uat ]] || die "channel must be prod or uat"; }
+channel_of() { local c; c=$(getvar "$CLIENTS/$1/stack.env" CHANNEL || true); echo "${c:-prod}"; }
 dc() {
-  local s=$1; shift
+  local s=$1 files=$DEPLOY; shift
+  [[ $(channel_of "$s") == uat && -f $DEPLOY_UAT/client/compose.yml ]] && files=$DEPLOY_UAT
   docker compose -p "qorloop-$s" --project-directory "$CLIENTS/$s" --env-file "$CLIENTS/$s/stack.env" \
-    -f "$DEPLOY/client/compose.yml" "$@"
+    -f "$files/client/compose.yml" "$@"
 }
 getvar() { grep -E "^$2=" "$1" | tail -1 | cut -d= -f2-; }
 setvar() { # file key value: replace or append, file stays 0600
@@ -41,12 +46,17 @@ setvar() { # file key value: replace or append, file stays 0600
 }
 rand_hex() { openssl rand -hex "$1"; }
 
-cmd_install() {
-  local tmp; tmp=$(mktemp -d)
+# stdin: git archive. Replace folder $1 with its deploy/ files; the previous ones stay in $1.old.
+unpack_deploy() {
+  local to=$1 tmp; tmp=$(mktemp -d)
   tar -x -C "$tmp" deploy
   [[ -f $tmp/deploy/bin/qorloop ]] || die "archive has no deploy/"
-  rm -rf "$DEPLOY.new"; mv "$tmp/deploy" "$DEPLOY.new"; rm -rf "$tmp"
-  rm -rf "$DEPLOY.old"; [[ -d $DEPLOY ]] && mv "$DEPLOY" "$DEPLOY.old"; mv "$DEPLOY.new" "$DEPLOY"
+  rm -rf "$to.new"; mv "$tmp/deploy" "$to.new"; rm -rf "$tmp"
+  rm -rf "$to.old"; [[ -d $to ]] && mv "$to" "$to.old"; mv "$to.new" "$to"
+}
+
+cmd_install() {
+  unpack_deploy "$DEPLOY"
   install -m 0755 "$DEPLOY/bin/qorloop" /usr/local/bin/qorloop
   install -m 0644 "$DEPLOY/cron/qorloop" /etc/cron.d/qorloop
   mkdir -p "$ROOT/edge/sites" "$CLIENTS" "$BACKUPS" "$SECRETS"; chmod 700 "$SECRETS" "$CLIENTS" "$BACKUPS"
@@ -193,6 +203,7 @@ cmd_deploy() {
 cmd_deploy_all() {
   local api=$1 web=$2 s
   for s in $(ls "$CLIENTS"); do
+    [[ $(channel_of "$s") == prod ]] || { log "skip $s (uat store)"; continue; }
     [[ -n $(getvar "$CLIENTS/$s/app.env" TENANT_ID) ]] || { log "skip $s (not provisioned)"; continue; }
     cmd_deploy "$s" "$api" "$web"
   done
@@ -222,18 +233,22 @@ cmd_backup() {
   done
 }
 
-# Release one component to every provisioned client, keeping each client's other component as it is.
-# stdin: `git archive` of that repository at <sha>. Backend releases also install their deploy/ files first.
+# Release one component to every provisioned client of one channel, keeping each client's other component as it is.
+# stdin: `git archive` of that repository at <sha>. Backend releases also install their deploy/ files first: a prod
+# release the shared ones (this script, edge, backups), a uat release only the compose files its own stores use.
 cmd_release() {
-  local what=$1 sha=$2 tmp s st api web
-  [[ $what == api || $what == web ]] || die "release api|web <sha>"
+  local what=$1 sha=$2 channel=${3:-prod} tmp s st api web
+  [[ $what == api || $what == web ]] || die "release api|web <sha> [prod|uat]"
+  valid_channel "$channel"
   [[ $sha =~ ^[0-9a-f]{7,40}$ ]] || die "invalid sha"
   tmp=$(mktemp); trap "rm -f '$tmp'" EXIT
   cat > "$tmp"
-  [[ $what == api ]] && cmd_install < "$tmp"
+  if [[ $what == api && $channel == prod ]]; then cmd_install < "$tmp"; fi
+  if [[ $what == api && $channel == uat ]]; then unpack_deploy "$DEPLOY_UAT" < "$tmp"; fi
   cmd_build "$what" "$sha" < "$tmp"
   for s in $(ls "$CLIENTS"); do
     st=$CLIENTS/$s/stack.env
+    [[ $(channel_of "$s") == "$channel" ]] || { log "skip $s (not a $channel store)"; continue; }
     [[ -n $(getvar "$CLIENTS/$s/app.env" TENANT_ID) ]] || { log "skip $s (not provisioned)"; continue; }
     api=$(getvar "$st" API_IMAGE); api=${api#qorloop/api:}
     web=$(getvar "$st" WEB_IMAGE); web=${web#qorloop/web:}
@@ -241,7 +256,7 @@ cmd_release() {
     cmd_deploy "$s" "$api" "$web"
   done
   prune_images "$what"
-  log "release $what $sha done"
+  log "release $what $sha to $channel done"
 }
 
 # Keep the newest 3 builds of a component plus every image a client runs or would roll back to; drop the rest.
@@ -256,11 +271,12 @@ prune_images() {
   docker builder prune -f --filter until=168h >/dev/null 2>&1 || true
 }
 
-# Forced command for the CI key (authorized_keys command="/usr/local/bin/qorloop ci"): only `release api|web <sha>`.
+# Forced command for the CI key (authorized_keys command="/usr/local/bin/qorloop ci"): only
+# `release api|web <sha> [prod|uat]`.
 cmd_ci() {
   local -a a; read -r -a a <<< "${SSH_ORIGINAL_COMMAND:-}"
-  [[ ${#a[@]} -eq 3 && ${a[0]} == release ]] || die "CI may only run: release api|web <sha>"
-  lock; cmd_release "${a[1]}" "${a[2]}"
+  [[ (${#a[@]} -eq 3 || ${#a[@]} -eq 4) && ${a[0]} == release ]] || die "CI may only run: release api|web <sha> [prod|uat]"
+  lock; cmd_release "${a[1]}" "${a[2]}" "${a[3]:-prod}"
 }
 
 cmd_status() {
@@ -280,13 +296,14 @@ main() {
     deploy) [[ $# -eq 3 ]] || die "deploy <slug> <api-sha> <web-sha>"; lock; cmd_deploy "$@" ;;
     deploy-all) [[ $# -eq 2 ]] || die "deploy-all <api-sha> <web-sha>"; lock; cmd_deploy_all "$@" ;;
     backup) [[ $# -eq 1 ]] || die "backup <slug>|all"; lock; cmd_backup "$1" ;;
-    release) [[ $# -eq 2 ]] || die "release api|web <sha>"; lock; cmd_release "$@" ;;
+    release) [[ $# -eq 2 || $# -eq 3 ]] || die "release api|web <sha> [prod|uat]"; lock; cmd_release "$@" ;;
+    set-channel) [[ $# -eq 2 ]] || die "set-channel <slug> prod|uat"; need_client "$1"; valid_channel "$2"; lock; setvar "$CLIENTS/$1/stack.env" CHANNEL "$2" ;;
     ci) cmd_ci ;;
     status) cmd_status ;;
     clients) ls "$CLIENTS" ;;
     logs) need_client "$1"; dc "$1" logs --tail 200 "${@:2}" ;;
     dc) need_client "$1"; dc "$@" ;;
-    *) sed -n '2,17p' "$0"; exit 1 ;;
+    *) sed -n '2,18p' "$0"; exit 1 ;;
   esac
 }
 main "$@"
