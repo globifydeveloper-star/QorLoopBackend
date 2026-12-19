@@ -1,6 +1,7 @@
 name: Deploy (prod)
 
-# A push to `prod` tests the commit, then builds and rolls it out to every client on the VPS, one client at a time.
+# A push to `prod` tests the commit, then builds and rolls it out to every live store on the VPS, one at a time
+# (never to the UAT site: branch `uat`, deploy-uat.yml).
 # On the server each client is backed up, migrated, switched and health-checked; an unhealthy client is rolled back
 # and the rollout stops. The CI key can only run `release api|web <sha>` (forced command), nothing else.
 on:
@@ -51,4 +52,4 @@ jobs:
           printf '%s\n' "$VPS_SSH_KEY" > ~/.ssh/deploy && chmod 600 ~/.ssh/deploy
           printf '%s\n' "$VPS_KNOWN_HOSTS" > ~/.ssh/known_hosts
           sha=$(git rev-parse --short=12 HEAD)
-          git archive HEAD | ssh -i ~/.ssh/deploy -o BatchMode=yes -o StrictHostKeyChecking=yes "root@$VPS_HOST" "release api $sha"
+          git archive HEAD | ssh -i ~/.ssh/deploy -o BatchMode=yes -o StrictHostKeyChecking=yes "root@$VPS_HOST" "release api $sha prod"
